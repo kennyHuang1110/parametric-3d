@@ -23,7 +23,12 @@ const Z_UP: [number, number, number] = [-Math.PI / 2, 0, 0];
 
 export default function Viewer({ parts, bed, size, fitKey, overBed }: ViewerProps) {
   return (
-    <Canvas camera={{ position: [180, 160, 220], fov: 40, near: 1, far: 5000 }} dpr={[1, 2]}>
+    <Canvas
+      camera={{ position: [180, 160, 220], fov: 40, near: 1, far: 5000 }}
+      dpr={[1, 2]}
+      // Keep the last frame readable so the editor can capture a thumbnail.
+      gl={{ preserveDrawingBuffer: true }}
+    >
       <color attach="background" args={['#1b1d22']} />
       <hemisphereLight args={['#ffffff', '#3a3f48', 1.1]} />
       <directionalLight position={[200, 400, 250]} intensity={1.6} />

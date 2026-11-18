@@ -21,6 +21,12 @@ npm run dev      # http://localhost:3000
 | `npm start` | 執行正式版 |
 | `npm run typecheck` | TypeScript 型別檢查 |
 
+## Preset 與縮圖
+
+- 編輯器左上角可以選 preset、另存、更新、刪除。檔案存在 `templates/<id>/presets/<名稱>.json`，可以直接進 git 或手動編輯
+- `/t/<id>?preset=<名稱>` 會直接開啟該 preset；模板庫卡片下方也有 preset 連結
+- 模板第一次開啟時會自動擷取縮圖；想換角度就調好視角，按「設為模板縮圖」
+
 ## 新增模板
 
 1. 建立 `templates/<id>/index.ts`，用 `defineTemplate` 定義 `params` 與 `build`（可參考 `templates/storage-box`）。

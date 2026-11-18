@@ -44,11 +44,19 @@ select, input[type='number'] {
 .library-head h1 { margin: 0 0 4px; font-size: 24px; }
 .library-head p { margin: 0 0 24px; color: var(--muted); }
 .cards { list-style: none; padding: 0; margin: 0; display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
-.card { display: block; height: 100%; padding: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; text-decoration: none; transition: border-color 0.15s; }
+.card { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; transition: border-color 0.15s; }
 .card:hover { border-color: var(--accent); }
-.card h2 { margin: 0 0 6px; font-size: 17px; }
-.card p { margin: 0 0 12px; color: var(--muted); }
+.card-main { display: block; flex: 1; text-decoration: none; padding: 0 0 4px; }
+.card .thumb { aspect-ratio: 1; background: #1b1d22; display: grid; place-items: center; border-bottom: 1px solid var(--line); }
+.card .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.card .thumb span { color: var(--muted); font-size: 12px; }
+.card h2 { margin: 14px 16px 4px; font-size: 17px; }
+.card p { margin: 0 16px 8px; color: var(--muted); }
+.card-foot { padding: 0 16px 14px; }
 .card .meta { font-size: 12px; color: var(--muted); }
+.chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; }
+.chips a { display: inline-block; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; text-decoration: none; background: var(--panel-2); }
+.chips a:hover { border-color: var(--accent); }
 
 /* ---------- Editor ---------- */
 .editor {
@@ -114,3 +122,18 @@ select, input[type='number'] {
 .swatch { width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line); flex: none; }
 .part-name { flex: 1; }
 button.link { background: none; color: var(--accent); padding: 2px 6px; font-size: 12px; }
+
+/* ---------- Presets ---------- */
+.presets { margin: 0 0 18px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.presets-row { display: flex; gap: 8px; }
+.presets-row select { flex: 1; min-width: 0; }
+.presets-status { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.presets-actions { display: inline-flex; gap: 2px; }
+.presets-form { display: flex; gap: 8px; margin-top: 8px; }
+.presets-form .text-input { margin-top: 0; flex: 1; min-width: 0; }
+.presets-msg { margin: 8px 0 0; font-size: 12px; }
+.presets-msg.ok { color: #9fe0b0; }
+.presets-msg.error { color: var(--error); }
+button.link.danger { color: var(--error); }
+.sidebar-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sidebar-actions .presets-msg { width: 100%; margin: 0; }

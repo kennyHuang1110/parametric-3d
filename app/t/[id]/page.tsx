@@ -1,18 +1,31 @@
 import { notFound } from 'next/navigation';
-import { getTemplate, templates } from '@/templates';
+import { getTemplate } from '@/templates';
+import { thumbnailVersion } from '@/lib/server/store';
 import Editor from '@/components/Editor';
 
-export function generateStaticParams() {
-  return templates.map((t) => ({ id: t.id }));
-}
+// Presets and thumbnails are files that change at runtime.
+export const dynamic = 'force-dynamic';
 
-export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+type Props = {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ preset?: string | string[] }>;
+};
+
+export async function generateMetadata({ params }: Props) {
   const { id } = await params;
   return { title: `${getTemplate(id)?.name ?? '模板'} · 參數化 3D 建模` };
 }
 
-export default async function TemplatePage({ params }: { params: Promise<{ id: string }> }) {
+export default async function TemplatePage({ params, searchParams }: Props) {
   const { id } = await params;
   if (!getTemplate(id)) notFound();
-  return <Editor templateId={id} />;
+  const { preset } = await searchParams;
+  const hasThumbnail = (await thumbnailVersion(id)) !== null;
+  return (
+    <Editor
+      templateId={id}
+      initialPreset={typeof preset === 'string' ? preset : undefined}
+      hasThumbnail={hasThumbnail}
+    />
+  );
 }

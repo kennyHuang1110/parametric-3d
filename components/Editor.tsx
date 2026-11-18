@@ -9,8 +9,10 @@ import { createBuilder } from '@/lib/geometry-client';
 import type { BuildStats, MeshPart } from '@/lib/geometry-types';
 import { downloadBlob, toBinaryStl } from '@/lib/export/stl';
 import { to3mf } from '@/lib/export/threemf';
+import { captureCanvas, fetchPresets, uploadThumbnail, type PresetInfo } from '@/lib/presets-client';
 import printers from '@/config/printers.json';
 import ParamPanel from './ParamPanel';
+import PresetBar from './PresetBar';
 
 const Viewer = dynamic(() => import('./Viewer'), {
   ssr: false,
@@ -38,9 +40,17 @@ const store = {
   },
 };
 
-export default function Editor({ templateId }: { templateId: string }) {
+interface EditorProps {
+  templateId: string;
+  /** Preset to open with (from ?preset=). */
+  initialPreset?: string;
+  hasThumbnail: boolean;
+}
+
+export default function Editor({ templateId, initialPreset, hasThumbnail }: EditorProps) {
   const template = getTemplate(templateId)!;
   const valuesKey = `p3d:values:${templateId}`;
+  const presetKey = `p3d:preset:${templateId}`;
 
   const [values, setValues] = useState<Values>(() => defaultValues(template.params));
   const [loaded, setLoaded] = useState(false);
@@ -50,15 +60,67 @@ export default function Editor({ templateId }: { templateId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const firstResult = useRef(true);
+  const [presets, setPresets] = useState<PresetInfo[]>([]);
+  const [presetName, setPresetName] = useState<string | null>(null);
+  const [thumbStatus, setThumbStatus] = useState<string | null>(null);
+  const needThumb = useRef(!hasThumbnail);
+  const stageRef = useRef<HTMLElement>(null);
 
-  // Restore last-used values and printer (per browser).
+  // Start from ?preset= if given, otherwise the last-used values in this browser.
   useEffect(() => {
-    const saved = store.get<Values>(valuesKey);
-    if (saved) setValues(normalizeValues(template.params, saved));
-    const savedPrinter = store.get<string>('p3d:printer');
-    if (savedPrinter && PRINTERS.some((p) => p.id === savedPrinter)) setPrinterId(savedPrinter);
-    setLoaded(true);
-  }, [template, valuesKey]);
+    let cancelled = false;
+    (async () => {
+      const list = await fetchPresets(templateId).catch(() => [] as PresetInfo[]);
+      if (cancelled) return;
+      setPresets(list);
+      const fromUrl = initialPreset ? list.find((p) => p.name === initialPreset) : undefined;
+      if (fromUrl) {
+        setValues(fromUrl.values);
+        setPresetName(fromUrl.name);
+      } else {
+        const saved = store.get<Values>(valuesKey);
+        if (saved) setValues(normalizeValues(template.params, saved));
+        const savedPreset = store.get<string>(presetKey);
+        if (savedPreset && list.some((p) => p.name === savedPreset)) setPresetName(savedPreset);
+      }
+      const savedPrinter = store.get<string>('p3d:printer');
+      if (savedPrinter && PRINTERS.some((p) => p.id === savedPrinter)) setPrinterId(savedPrinter);
+      setLoaded(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [template, templateId, initialPreset, valuesKey, presetKey]);
+
+  useEffect(() => {
+    if (loaded) store.set(presetKey, presetName);
+  }, [loaded, presetKey, presetName]);
+
+  const saveThumbnail = useCallback(
+    async (auto: boolean) => {
+      const canvas = stageRef.current?.querySelector('canvas');
+      if (!canvas) return;
+      try {
+        await uploadThumbnail(templateId, await captureCanvas(canvas));
+        needThumb.current = false;
+        setThumbStatus(auto ? '已自動建立模板縮圖' : '已更新模板縮圖');
+      } catch (e) {
+        setThumbStatus(`縮圖儲存失敗：${(e as Error).message}`);
+      }
+      setTimeout(() => setThumbStatus(null), 3000);
+    },
+    [templateId],
+  );
+
+  // First render of a template without a thumbnail: capture one once the
+  // camera has settled on the framed model.
+  useEffect(() => {
+    if (fitKey === 0 || !needThumb.current) return;
+    const t = setTimeout(() => {
+      if (needThumb.current) void saveThumbnail(true);
+    }, 900);
+    return () => clearTimeout(t);
+  }, [fitKey, saveThumbnail]);
 
   const build = useMemo(
     () =>
@@ -93,7 +155,10 @@ export default function Editor({ templateId }: { templateId: string }) {
   const overBed =
     !!stats && stats.size.some((s, i) => s > printer.bed[i] + 1e-6);
 
-  const baseName = `${templateId}-${hashValues(values)}`;
+  const activePreset = presets.find((p) => p.name === presetName);
+  const presetClean =
+    !!activePreset && Object.keys(values).every((k) => activePreset.values[k] === values[k]);
+  const baseName = `${templateId}-${presetClean ? safeFileName(activePreset.name) : hashValues(values)}`;
   const exportStl = (only?: MeshPart) => {
     if (!parts.length) return;
     const list = only ? [only] : parts;
@@ -130,6 +195,18 @@ export default function Editor({ templateId }: { templateId: string }) {
       </header>
 
       <aside className="sidebar">
+        <PresetBar
+          templateId={templateId}
+          values={values}
+          current={presetName}
+          presets={presets}
+          onPresetsChange={setPresets}
+          onCurrentChange={setPresetName}
+          onLoad={(p) => {
+            setValues(normalizeValues(template.params, p.values));
+            setPresetName(p.name);
+          }}
+        />
         <ParamPanel schema={template.params} values={values} onChange={onChange} />
         {parts.length > 0 && (
           <section className="parts" aria-label="零件">
@@ -151,10 +228,18 @@ export default function Editor({ templateId }: { templateId: string }) {
           <button type="button" className="secondary" onClick={() => setValues(defaultValues(template.params))}>
             恢復預設值
           </button>
+          <button type="button" className="secondary" onClick={() => void saveThumbnail(false)} disabled={!parts.length}>
+            設為模板縮圖
+          </button>
+          {thumbStatus && (
+            <p className={`presets-msg ${thumbStatus.includes('失敗') ? 'error' : 'ok'}`} role="status">
+              {thumbStatus}
+            </p>
+          )}
         </div>
       </aside>
 
-      <main className="stage">
+      <main className="stage" ref={stageRef}>
         <Viewer parts={parts} bed={printer.bed} size={stats?.size ?? null} fitKey={fitKey} overBed={overBed} />
 
         {error && (
@@ -213,6 +298,10 @@ export default function Editor({ templateId }: { templateId: string }) {
       </main>
     </div>
   );
+}
+
+function safeFileName(s: string) {
+  return s.replace(/[\\/:*?"<>|\s]+/g, '_');
 }
 
 /** Short, stable hash of the parameter values for export file names. */

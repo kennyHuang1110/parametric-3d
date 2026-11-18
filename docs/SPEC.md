@@ -80,7 +80,20 @@
 | Printer | `config/printers.json` | id、name、bed [x, y, z]（mm） |
 | Material | `config/materials.json` | name、density（g/cm³）、minWall（mm） |
 
-瀏覽器的 localStorage 只用來記住上次的參數和選的印表機。
+| Thumbnail | `templates/<id>/thumbnail.png` | 512×512 PNG，從預覽畫面中央裁切 |
+
+瀏覽器的 localStorage 只用來記住上次的參數、上次用的 preset 和選的印表機。
+
+API（Next.js Route Handler，只讀寫上述檔案；模板 id 一律比對 registry，不直接拼路徑）：
+
+| 方法 | 路徑 | 用途 |
+| --- | --- | --- |
+| GET | `/api/templates/:id/presets` | 列出 preset |
+| POST | `/api/templates/:id/presets` | 儲存 `{ name, values, overwrite? }`；同名且沒有 overwrite 時回 409 |
+| DELETE | `/api/templates/:id/presets/:name` | 刪除 |
+| GET / PUT | `/api/templates/:id/thumbnail` | 讀取／上傳縮圖（只接受 PNG，上限 2 MB） |
+
+Preset 名稱就是檔名：最多 60 字，不能有 `\ / : * ? " < > | %`，不能是 Windows 保留名稱。`/t/<id>?preset=<名稱>` 可以直接開啟某個 preset。
 
 ## 列印估算（第 2 階段）
 
@@ -111,7 +124,7 @@
 | 2 | 幾何管線：Worker 載入 Manifold，收納盒模板可預覽 | 完成 |
 | 3 | 參數面板 + STL 匯出 → 實際列印驗證尺寸 | 程式完成，待實際列印 |
 | 4 | 文字擠出（含中文）、多 part、3MF 多色匯出；名牌模板 | 程式完成，待切片軟體與實際列印驗證 |
-| 5 | Preset 存取、模板庫縮圖 | 未開始 |
+| 5 | Preset 存取、模板庫縮圖 | 完成 |
 | 6 | 第 2 階段：可列印性檢查、材料估算、批次匯出 | 未開始 |
 
 ## 風險
