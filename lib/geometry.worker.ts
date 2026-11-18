@@ -1,0 +1,174 @@
+/// <reference lib="webworker" />
+import * as Comlink from 'comlink';
+import type { ManifoldToplevel } from 'manifold-3d';
+import { getTemplate } from '@/templates';
+import { normalizeValues, type Values } from './template';
+import type { BuildResult, GeometryApi, MeshPart } from './geometry-types';
+
+type Deletable = { delete(): void; isDeleted?(): boolean };
+
+/* ---------- Load manifold-3d once ---------- */
+
+// The runtime lives in public/vendor/manifold (copied by scripts/copy-manifold.mjs)
+// and is imported at runtime so the bundler never tries to process the WASM loader.
+let ready: Promise<{ M: ManifoldToplevel; track: (fn: () => void) => Set<Deletable> }> | null = null;
+
+function loadManifold() {
+  ready ??= (async () => {
+    const url = new URL('/vendor/manifold/manifold.js', self.location.origin).href;
+    const mod = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ url);
+    const M = (await mod.default()) as ManifoldToplevel;
+    M.setup();
+    return { M, track: instrument(M) };
+  })();
+  return ready;
+}
+
+/**
+ * WASM objects are not garbage collected. Wrap every Manifold / CrossSection
+ * method so objects created during a build are recorded, then free them all
+ * once the mesh has been copied out. Templates never need to call delete().
+ */
+function instrument(M: ManifoldToplevel) {
+  const classes = [M.Manifold, M.CrossSection] as unknown as (new (...a: never[]) => Deletable)[];
+  let current: Set<Deletable> | null = null;
+
+  const record = (r: unknown) => {
+    if (!current) return;
+    if (Array.isArray(r)) r.forEach(record);
+    else if (classes.some((C) => r instanceof C)) current.add(r as Deletable);
+  };
+
+  const wrapAll = (target: Record<string, unknown>) => {
+    for (const key of Object.getOwnPropertyNames(target)) {
+      if (key === 'constructor' || key === 'delete' || key === 'prototype') continue;
+      const desc = Object.getOwnPropertyDescriptor(target, key);
+      if (!desc || typeof desc.value !== 'function' || !desc.writable) continue;
+      const orig = desc.value as (...a: unknown[]) => unknown;
+      target[key] = function (this: unknown, ...args: unknown[]) {
+        const r = orig.apply(this, args);
+        record(r);
+        return r;
+      };
+    }
+  };
+  for (const C of classes) {
+    wrapAll(C as unknown as Record<string, unknown>);
+    wrapAll(C.prototype as unknown as Record<string, unknown>);
+  }
+
+  return (fn: () => void) => {
+    const created = new Set<Deletable>();
+    current = created;
+    try {
+      fn();
+    } finally {
+      current = null;
+    }
+    return created;
+  };
+}
+
+function freeAll(objs: Set<Deletable>) {
+  for (const o of objs) {
+    try {
+      if (!o.isDeleted?.()) o.delete();
+    } catch {
+      /* already freed internally */
+    }
+  }
+}
+
+/* ---------- Build ---------- */
+
+async function build(templateId: string, input: Values): Promise<BuildResult> {
+  const t0 = performance.now();
+  const template = getTemplate(templateId);
+  if (!template) return { ok: false, error: `找不到模板：${templateId}` };
+
+  const { M, track } = await loadManifold();
+  const v = normalizeValues(template.params, input);
+
+  const verdict = template.validate?.(v as never) ?? true;
+  if (verdict !== true) return { ok: false, error: verdict };
+
+  const parts: MeshPart[] = [];
+  let volume = 0;
+  let area = 0;
+  let triangles = 0;
+  let error: string | null = null;
+
+  const created = track(() => {
+    try {
+      const out = template.build({ v: v as never, M });
+      for (const part of out.parts) {
+        const status = part.solid.status();
+        if (status !== 'NoError') throw new Error(`${part.name} 幾何錯誤：${status}`);
+        if (part.solid.isEmpty()) continue;
+        const mesh = part.solid.getMesh();
+        const n = mesh.vertProperties.length / mesh.numProp;
+        const positions = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) {
+          positions[i * 3] = mesh.vertProperties[i * mesh.numProp];
+          positions[i * 3 + 1] = mesh.vertProperties[i * mesh.numProp + 1];
+          positions[i * 3 + 2] = mesh.vertProperties[i * mesh.numProp + 2];
+        }
+        parts.push({
+          name: part.name,
+          color: part.color ?? '#9aa4b2',
+          positions,
+          indices: new Uint32Array(mesh.triVerts),
+        });
+        volume += part.solid.volume();
+        area += part.solid.surfaceArea();
+        triangles += part.solid.numTri();
+      }
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+  });
+  freeAll(created);
+
+  if (error) return { ok: false, error };
+  if (parts.length === 0) return { ok: false, error: '模型是空的' };
+
+  // Place on the bed: centre XY at the origin, rest on Z = 0.
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const { positions } of parts) {
+    for (let i = 0; i < positions.length; i += 3) {
+      for (let a = 0; a < 3; a++) {
+        const c = positions[i + a];
+        if (c < min[a]) min[a] = c;
+        if (c > max[a]) max[a] = c;
+      }
+    }
+  }
+  const shift = [-(min[0] + max[0]) / 2, -(min[1] + max[1]) / 2, -min[2]];
+  for (const { positions } of parts) {
+    for (let i = 0; i < positions.length; i += 3) {
+      positions[i] += shift[0];
+      positions[i + 1] += shift[1];
+      positions[i + 2] += shift[2];
+    }
+  }
+
+  const result: BuildResult = {
+    ok: true,
+    parts,
+    stats: {
+      size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
+      volume,
+      area,
+      triangles,
+      ms: performance.now() - t0,
+    },
+  };
+  return Comlink.transfer(
+    result,
+    parts.flatMap((p) => [p.positions.buffer, p.indices.buffer]),
+  );
+}
+
+const api: GeometryApi = { build };
+Comlink.expose(api);

@@ -1,0 +1,10 @@
+import type { Template } from '@/lib/template';
+import storageBox from './storage-box';
+import penHolder from './pen-holder';
+
+/** Register new templates here. Order = order in the library. */
+export const templates: Template[] = [storageBox, penHolder] as unknown as Template[];
+
+export function getTemplate(id: string): Template | undefined {
+  return templates.find((t) => t.id === id);
+}
