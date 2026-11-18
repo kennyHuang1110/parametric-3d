@@ -1,8 +1,11 @@
 /// <reference lib="webworker" />
 import * as Comlink from 'comlink';
 import type { ManifoldToplevel } from 'manifold-3d';
+import opentype, { type Font } from 'opentype.js';
 import { getTemplate } from '@/templates';
-import { normalizeValues, type Values } from './template';
+import { DEFAULT_FONT, FONTS } from './fonts';
+import { textToCrossSection } from './text';
+import { normalizeValues, type TextOptions, type Values } from './template';
 import type { BuildResult, GeometryApi, MeshPart } from './geometry-types';
 
 type Deletable = { delete(): void; isDeleted?(): boolean };
@@ -79,6 +82,28 @@ function freeAll(objs: Set<Deletable>) {
   }
 }
 
+/* ---------- Fonts ---------- */
+
+const fonts = new Map<string, Promise<Font>>();
+
+function loadFont(id: string) {
+  let f = fonts.get(id);
+  if (!f) {
+    const def = FONTS.find((x) => x.id === id);
+    if (!def) return Promise.reject(new Error(`未知字型：${id}`));
+    f = fetch(new URL(def.url, self.location.origin))
+      .then((r) => {
+        if (!r.ok) throw new Error(`字型下載失敗：${def.url}（${r.status}）`);
+        return r.arrayBuffer();
+      })
+      .then((buf) => opentype.parse(buf));
+    // Let a failed download be retried on the next build.
+    f.catch(() => fonts.delete(id));
+    fonts.set(id, f);
+  }
+  return f;
+}
+
 /* ---------- Build ---------- */
 
 async function build(templateId: string, input: Values): Promise<BuildResult> {
@@ -87,6 +112,19 @@ async function build(templateId: string, input: Values): Promise<BuildResult> {
   if (!template) return { ok: false, error: `找不到模板：${templateId}` };
 
   const { M, track } = await loadManifold();
+
+  const loaded = new Map<string, Font>();
+  try {
+    for (const id of template.fonts ?? []) loaded.set(id, await loadFont(id));
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+  const text = (str: string, opts: TextOptions) => {
+    const id = opts.font ?? DEFAULT_FONT;
+    const font = loaded.get(id);
+    if (!font) throw new Error(`模板沒有在 fonts 宣告字型 ${id}`);
+    return textToCrossSection(M, font, str, opts);
+  };
   const v = normalizeValues(template.params, input);
 
   const verdict = template.validate?.(v as never) ?? true;
@@ -100,7 +138,7 @@ async function build(templateId: string, input: Values): Promise<BuildResult> {
 
   const created = track(() => {
     try {
-      const out = template.build({ v: v as never, M });
+      const out = template.build({ v: v as never, M, text });
       for (const part of out.parts) {
         const status = part.solid.status();
         if (status !== 'NoError') throw new Error(`${part.name} 幾何錯誤：${status}`);
@@ -116,6 +154,7 @@ async function build(templateId: string, input: Values): Promise<BuildResult> {
         parts.push({
           name: part.name,
           color: part.color ?? '#9aa4b2',
+          object: part.object ?? part.name,
           positions,
           indices: new Uint32Array(mesh.triVerts),
         });

@@ -72,6 +72,37 @@ function Field({
     );
   }
 
+  if (def.type === 'text') {
+    return (
+      <div className="field">
+        <label htmlFor={inputId}>{def.label}</label>
+        <input
+          id={inputId}
+          type="text"
+          className="text-input"
+          value={String(value)}
+          maxLength={def.maxLength}
+          placeholder={def.placeholder}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        {def.help && <small className="help">{def.help}</small>}
+      </div>
+    );
+  }
+
+  if (def.type === 'color') {
+    return (
+      <div className="field field-color">
+        <label htmlFor={inputId}>{def.label}</label>
+        <span className="color-pick">
+          <code>{String(value).toUpperCase()}</code>
+          <input id={inputId} type="color" value={String(value)} onChange={(e) => onChange(e.target.value)} />
+        </span>
+        {def.help && <small className="help">{def.help}</small>}
+      </div>
+    );
+  }
+
   return <NumberField inputId={inputId} def={def} value={Number(value)} onChange={onChange} />;
 }
 

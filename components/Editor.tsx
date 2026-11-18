@@ -8,6 +8,7 @@ import { defaultValues, normalizeValues, type ParamValue, type Values } from '@/
 import { createBuilder } from '@/lib/geometry-client';
 import type { BuildStats, MeshPart } from '@/lib/geometry-types';
 import { downloadBlob, toBinaryStl } from '@/lib/export/stl';
+import { to3mf } from '@/lib/export/threemf';
 import printers from '@/config/printers.json';
 import ParamPanel from './ParamPanel';
 
@@ -92,9 +93,15 @@ export default function Editor({ templateId }: { templateId: string }) {
   const overBed =
     !!stats && stats.size.some((s, i) => s > printer.bed[i] + 1e-6);
 
-  const exportStl = () => {
+  const baseName = `${templateId}-${hashValues(values)}`;
+  const exportStl = (only?: MeshPart) => {
     if (!parts.length) return;
-    downloadBlob(toBinaryStl(parts), `${templateId}-${hashValues(values)}.stl`);
+    const list = only ? [only] : parts;
+    downloadBlob(toBinaryStl(list), only ? `${baseName}-${only.name}.stl` : `${baseName}.stl`);
+  };
+  const export3mf = () => {
+    if (!parts.length) return;
+    downloadBlob(to3mf(parts), `${baseName}.3mf`);
   };
 
   return (
@@ -124,6 +131,22 @@ export default function Editor({ templateId }: { templateId: string }) {
 
       <aside className="sidebar">
         <ParamPanel schema={template.params} values={values} onChange={onChange} />
+        {parts.length > 0 && (
+          <section className="parts" aria-label="零件">
+            <h2>零件</h2>
+            <ul>
+              {parts.map((p, i) => (
+                <li key={`${p.name}-${i}`}>
+                  <span className="swatch" style={{ background: p.color }} aria-hidden="true" />
+                  <span className="part-name">{p.name}</span>
+                  <button type="button" className="link" onClick={() => exportStl(p)} disabled={!!error}>
+                    STL
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <div className="sidebar-actions">
           <button type="button" className="secondary" onClick={() => setValues(defaultValues(template.params))}>
             恢復預設值
@@ -174,8 +197,16 @@ export default function Editor({ templateId }: { templateId: string }) {
             <button type="button" className="secondary" onClick={() => setFitKey((k) => k + 1)}>
               重設視角
             </button>
-            <button type="button" onClick={exportStl} disabled={!parts.length || !!error}>
+            <button type="button" className="secondary" onClick={() => exportStl()} disabled={!parts.length || !!error}>
               匯出 STL
+            </button>
+            <button
+              type="button"
+              onClick={export3mf}
+              disabled={!parts.length || !!error}
+              title="每個零件保留顏色，可在切片軟體分別指定線材"
+            >
+              匯出 3MF
             </button>
           </div>
         </div>

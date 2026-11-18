@@ -3,6 +3,8 @@ import type { Values } from './template';
 export interface MeshPart {
   name: string;
   color: string;
+  /** Parts sharing this name form one multi-part object in 3MF. */
+  object: string;
   /** xyz triplets, already placed on the bed (centred in XY, min Z = 0). */
   positions: Float32Array;
   /** Triangle vertex indices (CCW from outside). */

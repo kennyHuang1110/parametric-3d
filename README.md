@@ -26,7 +26,15 @@ npm run dev      # http://localhost:3000
 1. 建立 `templates/<id>/index.ts`，用 `defineTemplate` 定義 `params` 與 `build`（可參考 `templates/storage-box`）。
 2. 在 `templates/index.ts` 的 `templates` 陣列加上它。
 
-`build` 收到 `{ v, M }`：`v` 是參數值，`M` 是 manifold-3d（`M.Manifold`、`M.CrossSection`）。回傳 `{ parts: [{ name, color, solid }] }`。
+`build` 收到 `{ v, M, text }`：
+
+- `v`：參數值
+- `M`：manifold-3d（`M.Manifold`、`M.CrossSection`）
+- `text(str, { size, spacing?, align? })`：回傳文字輪廓的 `CrossSection`（單位 mm，垂直置中），`.extrude(h)` 就是立體字。模板要宣告 `fonts: ['noto-sans-tc-bold']`，可參考 `templates/name-tag`。
+
+回傳 `{ parts: [{ name, color, object?, solid }] }`。`object` 相同的零件在 3MF 中會合成一個多零件物件（例如底板與文字），方便在切片軟體分別指定線材；沒填就是各自獨立的物件。
+
+參數型別：`p.number`、`p.integer`、`p.boolean`、`p.select`、`p.text`、`p.color`。
 
 注意事項：
 
@@ -41,8 +49,10 @@ app/                 頁面（模板庫、編輯器）
 components/          Editor、ParamPanel、Viewer（Three.js）
 lib/template.ts      模板與參數型別
 lib/geometry.worker.ts  在 Web Worker 執行模板、產生 mesh
-lib/export/stl.ts    二進位 STL 匯出
+lib/text.ts          字型輪廓 → CrossSection
+lib/export/          STL、3MF（多色）匯出
 templates/           參數化模板
 config/printers.json 印表機成型尺寸
+public/fonts/        Noto Sans TC 粗體（SIL OFL 1.1，授權見 OFL-LICENSE.txt）
 docs/                規格文件
 ```

@@ -61,12 +61,13 @@
 | OpenSCAD WASM | 可直接用現有 .scad | 每次整體重算、慢 | 第 3 階段：匯入 |
 | OCCT（CadQuery） | B-rep、圓角、STEP | 檔案大、需要後端 | 第 3 階段：STEP |
 
-- 參數型別：`number`、`integer`、`boolean`、`select`；可加 `group`（面板分組）、`visibleIf`（依其他參數決定是否顯示）、`help`
+- 參數型別：`number`、`integer`、`boolean`、`select`、`text`、`color`；可加 `group`（面板分組）、`visibleIf`（依其他參數決定是否顯示）、`help`
 - `build` 必須是純函式：同樣的參數一定產生同樣的幾何
 - `parts` 是多色列印的單位，匯出 3MF 時每個 part 是一個物件
 - `validate` 失敗時保留上一個有效的預覽，只在畫面上顯示錯誤
 - Worker 會攔截所有 Manifold/CrossSection 物件，生成結束後統一釋放 WASM 記憶體
-- 文字（第 4 個里程碑）：用 opentype.js 取字型輪廓，轉成 `CrossSection` 擠出；內建 Noto Sans TC
+- 文字：opentype.js 取字型輪廓，曲線以 0.02 mm 誤差展開成多邊形，用 NonZero 規則轉成 `CrossSection`（筆畫重疊會合併、口字的洞會保留）。內建 Noto Sans TC 粗體（約 5.8 MB），只有宣告 `fonts` 的模板才會載入
+- 3MF：每個 part 一個 mesh 物件，顏色寫在 `basematerials`；`object` 相同的 part 用 `<components>` 組成一個物件
 
 ## 資料模型
 
@@ -99,7 +100,8 @@
 | 3D 預覽 | three + @react-three/fiber + @react-three/drei |
 | 幾何 | manifold-3d 3.5（WASM，執行時從 `public/vendor/manifold` 載入） |
 | Worker 通訊 | comlink |
-| 匯出 | 自寫二進位 STL；3MF 之後用 fflate 打包 |
+| 文字 | opentype.js 2.0 + Noto Sans TC Bold |
+| 匯出 | 自寫二進位 STL；3MF 以 fflate 打包 |
 
 ## 里程碑
 
@@ -108,7 +110,7 @@
 | 1 | 骨架：Next.js 專案、Three.js 場景、印床格線 | 完成 |
 | 2 | 幾何管線：Worker 載入 Manifold，收納盒模板可預覽 | 完成 |
 | 3 | 參數面板 + STL 匯出 → 實際列印驗證尺寸 | 程式完成，待實際列印 |
-| 4 | 文字擠出（含中文）、多 part、3MF 多色匯出 | 未開始 |
+| 4 | 文字擠出（含中文）、多 part、3MF 多色匯出；名牌模板 | 程式完成，待切片軟體與實際列印驗證 |
 | 5 | Preset 存取、模板庫縮圖 | 未開始 |
 | 6 | 第 2 階段：可列印性檢查、材料估算、批次匯出 | 未開始 |
 

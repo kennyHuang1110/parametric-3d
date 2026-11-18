@@ -99,3 +99,18 @@ select, input[type='number'] {
   .sidebar { border-right: 0; border-top: 1px solid var(--line); }
   .printer span { display: none; }
 }
+
+/* ---------- Text / color fields, parts list ---------- */
+.text-input { width: 100%; margin-top: 4px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.field-color { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.color-pick { display: inline-flex; align-items: center; gap: 8px; }
+.color-pick code { font-size: 12px; color: var(--muted); }
+.color-pick input[type='color'] { width: 36px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer; }
+
+.parts { margin: 4px 0 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.parts h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted); }
+.parts ul { list-style: none; margin: 0; padding: 0; }
+.parts li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.swatch { width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line); flex: none; }
+.part-name { flex: 1; }
+button.link { background: none; color: var(--accent); padding: 2px 6px; font-size: 12px; }
