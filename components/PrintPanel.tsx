@@ -1,0 +1,162 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import type { AnalysisResult, MeshPart } from '@/lib/geometry-types';
+import { estimate, MATERIALS, normalizePrint, type PrintSettings } from '@/lib/estimate';
+import { MARK_COLORS } from '@/lib/marks';
+
+interface PrintPanelProps {
+  parts: MeshPart[];
+  /** Analysis of the parts on screen, or null while it runs. */
+  analysis: AnalysisResult | null;
+  settings: PrintSettings;
+  onSettingsChange: (s: PrintSettings) => void;
+  overBed: boolean;
+  printerName: string;
+  showMarks: boolean;
+  onShowMarksChange: (v: boolean) => void;
+}
+
+export default function PrintPanel({
+  parts,
+  analysis,
+  settings,
+  onSettingsChange,
+  overBed,
+  printerName,
+  showMarks,
+  onShowMarksChange,
+}: PrintPanelProps) {
+  if (!parts.length) return null;
+  const set = (patch: Partial<PrintSettings>) => onSettingsChange(normalizePrint({ ...settings, ...patch }));
+
+  const perPart = parts.map((p) => ({ part: p, ...estimate(p.volume, p.area, settings) }));
+  const grams = perPart.reduce((n, p) => n + p.grams, 0);
+  const meters = perPart.reduce((n, p) => n + p.meters, 0);
+  const material = MATERIALS.find((m) => m.id === settings.material) ?? MATERIALS[0];
+
+  const overhangArea = analysis?.parts.reduce((n, p) => n + p.overhangArea, 0) ?? 0;
+  const thinArea = analysis?.parts.reduce((n, p) => n + p.thinArea, 0) ?? 0;
+  const thinnest = analysis?.parts.reduce<number | null>(
+    (m, p) => (p.minThickness === null ? m : m === null ? p.minThickness : Math.min(m, p.minThickness)),
+    null,
+  );
+  // Ignore specks: sharp tips (glyph corners, wedge edges) always measure thin
+  // over a mm² or two, and the slicer simply drops them.
+  const hasOverhang = overhangArea >= 4;
+  const hasThin = thinArea >= 4;
+
+  return (
+    <section className="print" aria-label="列印檢查與估算">
+      <h2>列印檢查</h2>
+      <ul className="checks">
+        <Check ok>封閉實體，可直接切片</Check>
+        <Check ok={!overBed}>{overBed ? `超出 ${printerName} 的成型範圍` : `在 ${printerName} 的成型範圍內`}</Check>
+        {analysis ? (
+          <>
+            <Check ok={!hasOverhang} color={MARK_COLORS.overhang}>
+              {hasOverhang
+                ? `懸空超過 ${settings.overhangDeg}°：${area(overhangArea)}，可能要支撐`
+                : `沒有超過 ${settings.overhangDeg}° 的懸空`}
+            </Check>
+            <Check ok={!hasThin} color={MARK_COLORS.thin}>
+              {hasThin
+                ? `壁厚低於 ${settings.minWall} mm：${area(thinArea)}，最薄 ${thinnest?.toFixed(2)} mm`
+                : `壁厚都在 ${settings.minWall} mm 以上`}
+            </Check>
+          </>
+        ) : (
+          <li className="check pending">檢查懸空與壁厚中…</li>
+        )}
+      </ul>
+      {(hasOverhang || hasThin) && (
+        <label className="field-check marks-toggle">
+          <input type="checkbox" checked={showMarks} onChange={(e) => onShowMarksChange(e.target.checked)} />
+          在預覽標示問題區域
+        </label>
+      )}
+
+      <h2>材料估算</h2>
+      <p className="estimate-total">
+        約 <strong>{grams.toFixed(1)} g</strong> {material.name}・{meters.toFixed(2)} m（1.75 mm 線材）
+      </p>
+      {parts.length > 1 && (
+        <ul className="estimate-parts">
+          {perPart.map(({ part, grams }, i) => (
+            <li key={`${part.name}-${i}`}>
+              <span className="swatch" style={{ background: part.color }} aria-hidden="true" />
+              <span className="part-name">{part.name}</span>
+              <span>{grams.toFixed(1)} g</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="help">外殼（表面積 × 牆數 × 線寬）實心，其餘乘上填充率。實際以切片軟體為準。</p>
+
+      <details className="print-settings">
+        <summary>
+          列印設定：{material.name}、{settings.walls} 牆、填充 {settings.infill}%
+        </summary>
+        <label className="setting">
+          <span>材料</span>
+          <select value={settings.material} onChange={(e) => set({ material: e.target.value })}>
+            {MATERIALS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}（{m.density} g/cm³）
+              </option>
+            ))}
+          </select>
+        </label>
+        <NumSetting label="牆數" value={settings.walls} onCommit={(walls) => set({ walls })} />
+        <NumSetting label="線寬" unit="mm" value={settings.lineWidth} onCommit={(lineWidth) => set({ lineWidth })} />
+        <NumSetting label="填充率" unit="%" value={settings.infill} onCommit={(infill) => set({ infill })} />
+        <NumSetting label="懸空角度" unit="°" value={settings.overhangDeg} onCommit={(overhangDeg) => set({ overhangDeg })} />
+        <NumSetting label="最小壁厚" unit="mm" value={settings.minWall} onCommit={(minWall) => set({ minWall })} />
+      </details>
+    </section>
+  );
+}
+
+function area(mm2: number) {
+  return mm2 >= 100 ? `${(mm2 / 100).toFixed(1)} cm²` : `${mm2.toFixed(0)} mm²`;
+}
+
+function Check({ ok, color, children }: { ok: boolean; color?: string; children: React.ReactNode }) {
+  return (
+    <li className={`check ${ok ? 'ok' : 'warn'}`}>
+      <span className="check-icon" aria-hidden="true">
+        {ok ? '✓' : '!'}
+      </span>
+      <span>{children}</span>
+      {!ok && color && <span className="swatch" style={{ background: color }} aria-hidden="true" />}
+    </li>
+  );
+}
+
+/** Number box that commits on blur / Enter, so typing "0." isn't clamped mid-way. */
+function NumSetting({ label, unit, value, onCommit }: { label: string; unit?: string; value: number; onCommit: (v: number) => void }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const commit = () => {
+    const n = Number(draft);
+    if (draft.trim() !== '' && Number.isFinite(n)) onCommit(n);
+    // If the committed value gets clamped back to the current one, `value`
+    // doesn't change, so reset the box here; otherwise the effect updates it.
+    setDraft(String(value));
+  };
+  return (
+    <label className="setting">
+      <span>{label}</span>
+      <span className="num">
+        <input
+          type="number"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === 'Enter' && commit()}
+        />
+        <span className="unit">{unit}</span>
+      </span>
+    </label>
+  );
+}

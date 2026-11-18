@@ -1,0 +1,7 @@
+[
+  { "id": "pla", "name": "PLA", "density": 1.24 },
+  { "id": "petg", "name": "PETG", "density": 1.27 },
+  { "id": "abs", "name": "ABS", "density": 1.04 },
+  { "id": "asa", "name": "ASA", "density": 1.07 },
+  { "id": "tpu", "name": "TPU", "density": 1.21 }
+]

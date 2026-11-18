@@ -5,14 +5,18 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { getTemplate } from '@/templates';
 import { defaultValues, normalizeValues, type ParamValue, type Values } from '@/lib/template';
-import { createBuilder } from '@/lib/geometry-client';
-import type { BuildStats, MeshPart } from '@/lib/geometry-types';
+import { analyzeBuild, createBuilder } from '@/lib/geometry-client';
+import type { AnalysisResult, BuildStats, MeshPart } from '@/lib/geometry-types';
+import { normalizePrint, type PrintSettings } from '@/lib/estimate';
+import { hashValues, safeFileName } from '@/lib/names';
 import { downloadBlob, toBinaryStl } from '@/lib/export/stl';
 import { to3mf } from '@/lib/export/threemf';
 import { captureCanvas, fetchPresets, uploadThumbnail, type PresetInfo } from '@/lib/presets-client';
 import printers from '@/config/printers.json';
 import ParamPanel from './ParamPanel';
 import PresetBar from './PresetBar';
+import PrintPanel from './PrintPanel';
+import BatchDialog from './BatchDialog';
 
 const Viewer = dynamic(() => import('./Viewer'), {
   ssr: false,
@@ -65,6 +69,12 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   const [thumbStatus, setThumbStatus] = useState<string | null>(null);
   const needThumb = useRef(!hasThumbnail);
   const stageRef = useRef<HTMLElement>(null);
+  const [buildId, setBuildId] = useState(0);
+  const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
+  const [print, setPrint] = useState<PrintSettings>(() => normalizePrint(null));
+  const [showMarks, setShowMarks] = useState(true);
+  const [capturing, setCapturing] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
 
   // Start from ?preset= if given, otherwise the last-used values in this browser.
   useEffect(() => {
@@ -85,6 +95,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
       }
       const savedPrinter = store.get<string>('p3d:printer');
       if (savedPrinter && PRINTERS.some((p) => p.id === savedPrinter)) setPrinterId(savedPrinter);
+      setPrint(normalizePrint(store.get<Partial<PrintSettings>>('p3d:print')));
       setLoaded(true);
     })();
     return () => {
@@ -101,11 +112,18 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
       const canvas = stageRef.current?.querySelector('canvas');
       if (!canvas) return;
       try {
-        await uploadThumbnail(templateId, await captureCanvas(canvas));
+        // Render a couple of frames without the problem-area overlay first.
+        setCapturing(true);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const png = await captureCanvas(canvas);
+        setCapturing(false);
+        await uploadThumbnail(templateId, png);
         needThumb.current = false;
         setThumbStatus(auto ? '已自動建立模板縮圖' : '已更新模板縮圖');
       } catch (e) {
         setThumbStatus(`縮圖儲存失敗：${(e as Error).message}`);
+      } finally {
+        setCapturing(false);
       }
       setTimeout(() => setThumbStatus(null), 3000);
     },
@@ -128,6 +146,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
         if (r.ok) {
           setParts(r.parts);
           setStats(r.stats);
+          setBuildId(r.buildId);
           setError(null);
           if (firstResult.current) {
             firstResult.current = false;
@@ -146,6 +165,29 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
     build(templateId, values);
     store.set(valuesKey, values);
   }, [build, loaded, templateId, values, valuesKey]);
+
+  // Printability checks lag the preview a little so slider drags stay smooth.
+  const { overhangDeg, minWall } = print;
+  useEffect(() => {
+    if (!buildId) return;
+    let stale = false;
+    const t = setTimeout(() => {
+      analyzeBuild(buildId, { overhangDeg, minWall })
+        .then((a) => {
+          if (a && !stale) setAnalysis(a);
+        })
+        .catch(() => {});
+    }, 250);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
+  }, [buildId, overhangDeg, minWall]);
+
+  const onPrintChange = (s: PrintSettings) => {
+    setPrint(s);
+    store.set('p3d:print', s);
+  };
 
   const onChange = useCallback((key: string, value: ParamValue) => {
     setValues((v) => ({ ...v, [key]: value }));
@@ -208,6 +250,16 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           }}
         />
         <ParamPanel schema={template.params} values={values} onChange={onChange} />
+        <PrintPanel
+          parts={parts}
+          analysis={analysis}
+          settings={print}
+          onSettingsChange={onPrintChange}
+          overBed={overBed}
+          printerName={printer.name}
+          showMarks={showMarks}
+          onShowMarksChange={setShowMarks}
+        />
         {parts.length > 0 && (
           <section className="parts" aria-label="零件">
             <h2>零件</h2>
@@ -231,6 +283,9 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           <button type="button" className="secondary" onClick={() => void saveThumbnail(false)} disabled={!parts.length}>
             設為模板縮圖
           </button>
+          <button type="button" className="secondary" onClick={() => setBatchOpen(true)}>
+            批次匯出…
+          </button>
           {thumbStatus && (
             <p className={`presets-msg ${thumbStatus.includes('失敗') ? 'error' : 'ok'}`} role="status">
               {thumbStatus}
@@ -240,7 +295,15 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
       </aside>
 
       <main className="stage" ref={stageRef}>
-        <Viewer parts={parts} bed={printer.bed} size={stats?.size ?? null} fitKey={fitKey} overBed={overBed} />
+        <Viewer
+          parts={parts}
+          bed={printer.bed}
+          size={stats?.size ?? null}
+          fitKey={fitKey}
+          overBed={overBed}
+          // Overlay triangle indices only line up with the build they came from.
+          marks={showMarks && !capturing && analysis?.buildId === buildId ? analysis.parts : null}
+        />
 
         {error && (
           <div className="banner banner-error" role="alert">
@@ -296,21 +359,18 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           </div>
         </div>
       </main>
+
+      {batchOpen && (
+        <BatchDialog
+          template={template}
+          base={values}
+          presets={presets}
+          bed={printer.bed}
+          printerName={printer.name}
+          print={print}
+          onClose={() => setBatchOpen(false)}
+        />
+      )}
     </div>
   );
-}
-
-function safeFileName(s: string) {
-  return s.replace(/[\\/:*?"<>|\s]+/g, '_');
-}
-
-/** Short, stable hash of the parameter values for export file names. */
-function hashValues(values: Values) {
-  const s = JSON.stringify(Object.keys(values).sort().map((k) => [k, values[k]]));
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(16).padStart(8, '0');
 }

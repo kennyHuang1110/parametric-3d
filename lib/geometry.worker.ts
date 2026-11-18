@@ -6,7 +6,8 @@ import { getTemplate } from '@/templates';
 import { DEFAULT_FONT, FONTS } from './fonts';
 import { textToCrossSection } from './text';
 import { normalizeValues, type TextOptions, type Values } from './template';
-import type { BuildResult, GeometryApi, MeshPart } from './geometry-types';
+import { analyzeParts, type CheckOptions, type MeshLike } from './analysis';
+import type { AnalysisResult, BuildResult, GeometryApi, MeshPart } from './geometry-types';
 
 type Deletable = { delete(): void; isDeleted?(): boolean };
 
@@ -106,7 +107,11 @@ function loadFont(id: string) {
 
 /* ---------- Build ---------- */
 
-async function build(templateId: string, input: Values): Promise<BuildResult> {
+let nextBuildId = 1;
+/** Copy of the last preview mesh (the transferred originals are detached). */
+let cached: { buildId: number; parts: MeshLike[] } | null = null;
+
+async function build(templateId: string, input: Values, opts?: { cache?: boolean }): Promise<BuildResult> {
   const t0 = performance.now();
   const template = getTemplate(templateId);
   if (!template) return { ok: false, error: `找不到模板：${templateId}` };
@@ -157,9 +162,11 @@ async function build(templateId: string, input: Values): Promise<BuildResult> {
           object: part.object ?? part.name,
           positions,
           indices: new Uint32Array(mesh.triVerts),
+          volume: part.solid.volume(),
+          area: part.solid.surfaceArea(),
         });
-        volume += part.solid.volume();
-        area += part.solid.surfaceArea();
+        volume += parts[parts.length - 1].volume;
+        area += parts[parts.length - 1].area;
         triangles += part.solid.numTri();
       }
     } catch (e) {
@@ -192,8 +199,14 @@ async function build(templateId: string, input: Values): Promise<BuildResult> {
     }
   }
 
+  const buildId = nextBuildId++;
+  if (opts?.cache !== false) {
+    cached = { buildId, parts: parts.map((p) => ({ positions: p.positions.slice(), indices: p.indices.slice() })) };
+  }
+
   const result: BuildResult = {
     ok: true,
+    buildId,
     parts,
     stats: {
       size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
@@ -209,5 +222,16 @@ async function build(templateId: string, input: Values): Promise<BuildResult> {
   );
 }
 
-const api: GeometryApi = { build };
+async function analyze(buildId: number, opts: CheckOptions): Promise<AnalysisResult | null> {
+  if (!cached || cached.buildId !== buildId) return null;
+  const t0 = performance.now();
+  const parts = analyzeParts(cached.parts, opts);
+  const result: AnalysisResult = { buildId, parts, ms: performance.now() - t0 };
+  return Comlink.transfer(
+    result,
+    parts.flatMap((p) => [p.overhang.buffer, p.thin.buffer]),
+  );
+}
+
+const api: GeometryApi = { build, analyze };
 Comlink.expose(api);

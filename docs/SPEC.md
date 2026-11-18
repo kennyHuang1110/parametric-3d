@@ -78,11 +78,10 @@
 | Template | `templates/<id>/index.ts` | id、name、params、validate、build |
 | Preset | `templates/<id>/presets/<name>.json` | name、values、note、updatedAt |
 | Printer | `config/printers.json` | id、name、bed [x, y, z]（mm） |
-| Material | `config/materials.json` | name、density（g/cm³）、minWall（mm） |
-
+| Material | `config/materials.json` | id、name、density（g/cm³） |
 | Thumbnail | `templates/<id>/thumbnail.png` | 512×512 PNG，從預覽畫面中央裁切 |
 
-瀏覽器的 localStorage 只用來記住上次的參數、上次用的 preset 和選的印表機。
+瀏覽器的 localStorage 只用來記住上次的參數、上次用的 preset、選的印表機和列印設定（材料、牆數、線寬、填充率、懸空角度、最小壁厚）。
 
 API（Next.js Route Handler，只讀寫上述檔案；模板 id 一律比對 registry，不直接拼路徑）：
 
@@ -95,15 +94,42 @@ API（Next.js Route Handler，只讀寫上述檔案；模板 id 一律比對 reg
 
 Preset 名稱就是檔名：最多 60 字，不能有 `\ / : * ? " < > | %`，不能是 Windows 保留名稱。`/t/<id>?preset=<名稱>` 可以直接開啟某個 preset。
 
-## 列印估算（第 2 階段）
+## 可列印性檢查
+
+每次生成後，Worker 會在背景（延遲 250 ms，拖滑桿時不卡）檢查最新的 mesh。結果顯示在側欄，問題區域可在預覽上標示（橘色：懸空，紅色：薄壁）。
+
+| 檢查 | 做法 |
+| --- | --- |
+| 封閉實體 | Manifold 保證輸出是 manifold；`status()` 有錯就直接生成失敗 |
+| 成型範圍 | 外框尺寸和印表機 `bed` 比較 |
+| 懸空 | 面朝下、與垂直方向夾角超過設定值（預設 45°）的三角面。貼在印床上，或正下方 0.05 mm 內有其他表面（例如凸字底面貼著底板）的不算 |
+| 薄壁 | 從每個三角面中心沿法線反方向往實體內打射線，在「最小壁厚」（預設 0.8 mm）內就穿出去的算薄壁，並記錄最薄處 |
+
+射線用每個零件各自的 BVH 加速，3 萬個三角面約 0.15 秒。面積小於 4 mm² 的不警告（尖角一定量得很薄，切片軟體也會直接略過）。
+
+已知限制：以三角面中心取樣，大面積三角形只有局部薄時會整片算進去或漏掉；懸空不區分可架橋的水平跨距。
+
+## 材料估算
 
 不做報價，只估材料用量；精確的時間和克數以切片軟體為準。
 
 克數 ≈ ρ × (V外殼 + (V − V外殼) × 填充率)
 
 - V：模型體積（cm³），由 Manifold 算出
-- V外殼 ≈ 表面積 × 壁厚（壁層數 × 線寬）
-- ρ：材料密度，例如 PLA 約 1.24 g/cm³
+- V外殼 ≈ min(V, 表面積 × 牆數 × 線寬)
+- ρ：材料密度，見 `config/materials.json`（PLA 1.24、PETG 1.27、ABS 1.04、ASA 1.07、TPU 1.21 g/cm³）
+- 線材長度以 1.75 mm 線徑換算；多零件時分別列出每個零件的克數（多色列印用）
+
+## 批次匯出
+
+用 CSV 一次產生多個變體，打包成 ZIP 下載。
+
+- 標題列：參數 key 或面板上的標籤，加上選填的 `name`（檔名）欄
+- 每一列一個變體；空白格沿用編輯器目前的值。布林值可填 `true/false`、`1/0`、`是/否`；下拉選單可填值或標籤
+- 數字超出範圍會夾回範圍並警告；不是數字、選項不存在等錯誤只跳過該列
+- 「下載範本 CSV」會輸出目前參數和所有 preset，各一列（UTF-8 BOM，Excel 可直接開）
+- ZIP 裡每列一個 STL 或 3MF，另附 `batch-report.csv`（尺寸、體積、估計克數、警告）
+- 批次生成使用同一個 Worker，但不會覆蓋預覽用的 mesh
 
 ## 技術選型
 
@@ -125,7 +151,7 @@ Preset 名稱就是檔名：最多 60 字，不能有 `\ / : * ? " < > | %`，�
 | 3 | 參數面板 + STL 匯出 → 實際列印驗證尺寸 | 程式完成，待實際列印 |
 | 4 | 文字擠出（含中文）、多 part、3MF 多色匯出；名牌模板 | 程式完成，待切片軟體與實際列印驗證 |
 | 5 | Preset 存取、模板庫縮圖 | 完成 |
-| 6 | 第 2 階段：可列印性檢查、材料估算、批次匯出 | 未開始 |
+| 6 | 第 2 階段：可列印性檢查、材料估算、批次匯出 | 完成 |
 
 ## 風險
 

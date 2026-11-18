@@ -1,7 +1,8 @@
 'use client';
 
 import * as Comlink from 'comlink';
-import type { BuildResult, GeometryApi } from './geometry-types';
+import type { CheckOptions } from './analysis';
+import type { AnalysisResult, BuildResult, GeometryApi } from './geometry-types';
 import type { Values } from './template';
 
 let api: Comlink.Remote<GeometryApi> | null = null;
@@ -44,4 +45,14 @@ export function createBuilder(onResult: (r: BuildResult) => void) {
     pending = { id, values };
     void pump();
   };
+}
+
+/** Printability checks for a preview build (null if it is no longer the latest). */
+export function analyzeBuild(buildId: number, opts: CheckOptions): Promise<AnalysisResult | null> {
+  return getApi().analyze(buildId, opts);
+}
+
+/** One-off build that leaves the preview's cached mesh alone (batch export). */
+export function buildOnce(id: string, values: Values): Promise<BuildResult> {
+  return getApi().build(id, values, { cache: false });
 }

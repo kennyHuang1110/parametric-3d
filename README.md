@@ -27,6 +27,12 @@ npm run dev      # http://localhost:3000
 - `/t/<id>?preset=<名稱>` 會直接開啟該 preset；模板庫卡片下方也有 preset 連結
 - 模板第一次開啟時會自動擷取縮圖；想換角度就調好視角，按「設為模板縮圖」
 
+## 列印檢查與批次匯出
+
+- 側欄「列印檢查」會標出懸空（預設超過 45°）和薄壁（預設低於 0.8 mm），勾選後在預覽上用橘色／紅色標示
+- 「材料估算」依材料密度、牆數、線寬、填充率估克數和線材長度，設定在「列印設定」裡調整
+- 「批次匯出…」貼上或開啟 CSV（第一列是參數名稱，`name` 欄是檔名），一次產生多個 STL/3MF 並打包成 ZIP。先按「下載範本 CSV」拿到目前參數和所有 preset 當起點
+
 ## 新增模板
 
 1. 建立 `templates/<id>/index.ts`，用 `defineTemplate` 定義 `params` 與 `build`（可參考 `templates/storage-box`）。
@@ -59,6 +65,9 @@ lib/text.ts          字型輪廓 → CrossSection
 lib/export/          STL、3MF（多色）匯出
 templates/           參數化模板
 config/printers.json 印表機成型尺寸
+config/materials.json 材料密度（估算克數用）
+lib/analysis.ts      懸空、薄壁檢查（BVH 射線）
+lib/batch.ts         CSV 批次匯出解析
 public/fonts/        Noto Sans TC 粗體（SIL OFL 1.1，授權見 OFL-LICENSE.txt）
 docs/                規格文件
 ```

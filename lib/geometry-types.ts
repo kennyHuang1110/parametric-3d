@@ -1,3 +1,4 @@
+import type { CheckOptions, PartAnalysis } from './analysis';
 import type { Values } from './template';
 
 export interface MeshPart {
@@ -9,6 +10,10 @@ export interface MeshPart {
   positions: Float32Array;
   /** Triangle vertex indices (CCW from outside). */
   indices: Uint32Array;
+  /** mm³ */
+  volume: number;
+  /** mm² */
+  area: number;
 }
 
 export interface BuildStats {
@@ -23,9 +28,19 @@ export interface BuildStats {
 }
 
 export type BuildResult =
-  | { ok: true; parts: MeshPart[]; stats: BuildStats }
+  | { ok: true; buildId: number; parts: MeshPart[]; stats: BuildStats }
   | { ok: false; error: string };
 
+export interface AnalysisResult {
+  buildId: number;
+  /** Same order as the build's parts. */
+  parts: PartAnalysis[];
+  ms: number;
+}
+
 export interface GeometryApi {
-  build(templateId: string, values: Values): Promise<BuildResult>;
+  /** `cache: false` for batch builds, so they don't replace the mesh kept for analyze(). */
+  build(templateId: string, values: Values, opts?: { cache?: boolean }): Promise<BuildResult>;
+  /** Printability checks on the last cached build; null if a newer build replaced it. */
+  analyze(buildId: number, opts: CheckOptions): Promise<AnalysisResult | null>;
 }

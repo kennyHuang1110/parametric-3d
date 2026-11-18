@@ -137,3 +137,45 @@ button.link { background: none; color: var(--accent); padding: 2px 6px; font-siz
 button.link.danger { color: var(--error); }
 .sidebar-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .sidebar-actions .presets-msg { width: 100%; margin: 0; }
+
+/* ---------- Print checks & estimate ---------- */
+.print { margin: 4px 0 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.print h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted); }
+.print h2 + * { margin-top: 0; }
+.checks { list-style: none; margin: 0 0 10px; padding: 0; }
+.check { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; font-size: 13px; }
+.check .swatch { margin-top: 3px; }
+.check-icon { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; margin-top: 1px; }
+.check > span:nth-child(2) { flex: 1; }
+.check.ok .check-icon { background: rgba(110, 200, 140, 0.18); color: #9fe0b0; }
+.check.warn .check-icon { background: rgba(240, 185, 74, 0.2); color: var(--warn); }
+.check.warn { color: #ffe7b8; }
+.check.pending { color: var(--muted); padding-left: 26px; }
+.marks-toggle { font-size: 12px; color: var(--muted); margin-bottom: 14px; }
+.estimate-total { margin: 0 0 6px; }
+.estimate-total strong { font-size: 16px; }
+.estimate-parts { list-style: none; margin: 0 0 6px; padding: 0; font-size: 13px; }
+.estimate-parts li { display: flex; align-items: center; gap: 8px; padding: 2px 0; font-variant-numeric: tabular-nums; }
+.print-settings { margin-top: 10px; font-size: 13px; }
+.print-settings summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.print-settings[open] summary { margin-bottom: 6px; }
+.setting { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0; }
+.setting select { max-width: 180px; }
+.setting .num input { width: 70px; }
+
+/* ---------- Batch dialog ---------- */
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); display: grid; place-items: center; padding: 16px; z-index: 10; }
+.modal { width: min(680px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px 20px; }
+.modal-head { display: flex; justify-content: space-between; align-items: center; }
+.modal-head h2 { margin: 0; font-size: 17px; }
+.modal-head .link { font-size: 16px; color: var(--muted); }
+.modal .help code { background: var(--panel-2); padding: 0 4px; border-radius: 4px; }
+.modal-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+.modal-row .spacer { flex: 1; }
+.csv-input { width: 100%; min-height: 160px; resize: vertical; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 12px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; }
+.batch-progress { color: var(--muted); margin: 0; }
+.batch-results { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; }
+.batch-results li { display: flex; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.batch-results .batch-line { color: var(--muted); min-width: 52px; }
+.batch-results li.error { color: #ffd0d0; }
+.batch-results li.warn { color: #ffe7b8; }

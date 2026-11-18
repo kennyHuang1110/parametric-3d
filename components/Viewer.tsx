@@ -6,6 +6,7 @@ import { Grid, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MeshPart } from '@/lib/geometry-types';
+import { MARK_COLORS, type PartMarks } from '@/lib/marks';
 
 interface ViewerProps {
   parts: MeshPart[];
@@ -16,12 +17,14 @@ interface ViewerProps {
   /** Change this to re-frame the camera. */
   fitKey: number;
   overBed: boolean;
+  /** Problem areas to paint over the model; omit to hide. */
+  marks?: PartMarks[] | null;
 }
 
 /** Model space is Z-up (like slicers); three.js is Y-up. Rotate the model group. */
 const Z_UP: [number, number, number] = [-Math.PI / 2, 0, 0];
 
-export default function Viewer({ parts, bed, size, fitKey, overBed }: ViewerProps) {
+export default function Viewer({ parts, bed, size, fitKey, overBed, marks }: ViewerProps) {
   return (
     <Canvas
       camera={{ position: [180, 160, 220], fov: 40, near: 1, far: 5000 }}
@@ -38,6 +41,13 @@ export default function Viewer({ parts, bed, size, fitKey, overBed }: ViewerProp
         {parts.map((p, i) => (
           <PartMesh key={`${p.name}-${i}`} part={p} />
         ))}
+        {marks?.length === parts.length &&
+          parts.map((p, i) => (
+            <group key={`marks-${p.name}-${i}`}>
+              <MarkMesh part={p} tris={marks[i].overhang} color={MARK_COLORS.overhang} />
+              <MarkMesh part={p} tris={marks[i].thin} color={MARK_COLORS.thin} />
+            </group>
+          ))}
       </group>
 
       <Bed bed={bed} overBed={overBed} />
@@ -64,6 +74,33 @@ function PartMesh({ part }: { part: MeshPart }) {
   return (
     <mesh geometry={geometry}>
       <meshStandardMaterial color={part.color} roughness={0.55} metalness={0.05} />
+    </mesh>
+  );
+}
+
+/** Selected triangles of a part, drawn just in front of the model surface. */
+function MarkMesh({ part, tris, color }: { part: MeshPart; tris: Uint32Array; color: string }) {
+  const geometry = useMemo(() => {
+    if (tris.length === 0) return null;
+    const { positions: P, indices: I } = part;
+    const out = new Float32Array(tris.length * 9);
+    tris.forEach((t, k) => {
+      for (let v = 0; v < 3; v++) {
+        const src = I[t * 3 + v] * 3;
+        out.set(P.subarray(src, src + 3), k * 9 + v * 3);
+      }
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(out, 3));
+    return g;
+  }, [part, tris]);
+
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  if (!geometry) return null;
+
+  return (
+    <mesh geometry={geometry} renderOrder={1}>
+      <meshBasicMaterial color={color} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-4} />
     </mesh>
   );
 }
