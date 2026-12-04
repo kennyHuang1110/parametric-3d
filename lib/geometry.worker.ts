@@ -271,7 +271,7 @@ async function analyze(buildId: number, opts: CheckOptions): Promise<AnalysisRes
   const result: AnalysisResult = { buildId, parts, ms: performance.now() - t0 };
   return Comlink.transfer(
     result,
-    parts.flatMap((p) => [p.overhang.buffer, p.thin.buffer]),
+    parts.flatMap((p) => [p.overhang.buffer, p.bridge.buffer, p.thin.buffer]),
   );
 }
 

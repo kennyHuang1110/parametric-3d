@@ -16,11 +16,14 @@ export interface MeshLike {
 }
 
 export interface PartAnalysis {
-  /** Triangle indices of unsupported overhang faces. */
+  /** Triangle indices of unsupported sloped overhang faces (may need support). */
   overhang: Uint32Array;
+  /** Unsupported flat ceilings (within 3° of horizontal): slicers bridge these. */
+  bridge: Uint32Array;
   /** Triangle indices of faces whose wall is thinner than minWall. */
   thin: Uint32Array;
   overhangArea: number;
+  bridgeArea: number;
   thinArea: number;
   /** Thinnest wall found below minWall, or null when none is. */
   minThickness: number | null;
@@ -169,6 +172,8 @@ export function raycast(
 const EPS = 1e-4;
 /** A downward face this close above another surface (or the bed) is supported. */
 const CONTACT = 0.05;
+/** Faces pointing down within 3° of straight down are flat ceilings (bridges). */
+const BRIDGE_NZ = Math.cos((3 * Math.PI) / 180);
 
 export function analyzeParts(parts: MeshLike[], opts: CheckOptions): PartAnalysis[] {
   const bvhs = parts.map(buildBvh);
@@ -178,6 +183,8 @@ export function analyzeParts(parts: MeshLike[], opts: CheckOptions): PartAnalysi
 
   return parts.map(({ positions: P, indices: I }, pi) => {
     const overhang: number[] = [];
+    const bridge: number[] = [];
+    let bridgeArea = 0;
     const thin: number[] = [];
     let overhangArea = 0;
     let thinArea = 0;
@@ -200,7 +207,12 @@ export function analyzeParts(parts: MeshLike[], opts: CheckOptions): PartAnalysi
         const supported = bvhs.some((bvh, j) =>
           raycast(bvh, cx, cy, cz, 0, 0, -1, j === pi ? EPS : -CONTACT, CONTACT, j === pi ? t : -1) < Infinity,
         );
-        if (!supported) {
+        if (supported) {
+          // resting on something: fine
+        } else if (-nz > BRIDGE_NZ) {
+          bridge.push(t);
+          bridgeArea += area;
+        } else {
           overhang.push(t);
           overhangArea += area;
         }
@@ -218,6 +230,8 @@ export function analyzeParts(parts: MeshLike[], opts: CheckOptions): PartAnalysi
 
     return {
       overhang: Uint32Array.from(overhang),
+      bridge: Uint32Array.from(bridge),
+      bridgeArea,
       thin: Uint32Array.from(thin),
       overhangArea,
       thinArea,

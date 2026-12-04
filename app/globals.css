@@ -188,3 +188,5 @@ button.link.danger { color: var(--error); }
 .image-drop span { color: var(--muted); font-size: 12px; background: var(--panel); padding: 2px 8px; border-radius: 4px; }
 .image-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .error-text { color: var(--error); }
+.check.note .check-icon { background: rgba(255, 216, 77, 0.16); color: #ffd84d; font-style: italic; }
+.check.note { color: var(--muted); }

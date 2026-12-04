@@ -36,6 +36,7 @@ export default function PrintPanel({
   const material = MATERIALS.find((m) => m.id === settings.material) ?? MATERIALS[0];
 
   const overhangArea = analysis?.parts.reduce((n, p) => n + p.overhangArea, 0) ?? 0;
+  const bridgeArea = analysis?.parts.reduce((n, p) => n + p.bridgeArea, 0) ?? 0;
   const thinArea = analysis?.parts.reduce((n, p) => n + p.thinArea, 0) ?? 0;
   const thinnest = analysis?.parts.reduce<number | null>(
     (m, p) => (p.minThickness === null ? m : m === null ? p.minThickness : Math.min(m, p.minThickness)),
@@ -44,6 +45,7 @@ export default function PrintPanel({
   // Ignore specks: sharp tips (glyph corners, wedge edges) always measure thin
   // over a mm² or two, and the slicer simply drops them.
   const hasOverhang = overhangArea >= 4;
+  const hasBridge = bridgeArea >= 4;
   const hasThin = thinArea >= 4;
 
   return (
@@ -59,6 +61,11 @@ export default function PrintPanel({
                 ? `懸空超過 ${settings.overhangDeg}°：${area(overhangArea)}，可能要支撐`
                 : `沒有超過 ${settings.overhangDeg}° 的懸空`}
             </Check>
+            {hasBridge && (
+              <Check ok note color={MARK_COLORS.bridge}>
+                水平懸空（架橋）：{area(bridgeArea)}。跨距短的切片軟體會直接拉線，跨距大才要支撐
+              </Check>
+            )}
             <Check ok={!hasThin} color={MARK_COLORS.thin}>
               {hasThin
                 ? `壁厚低於 ${settings.minWall} mm：${area(thinArea)}，最薄 ${thinnest?.toFixed(2)} mm`
@@ -69,7 +76,7 @@ export default function PrintPanel({
           <li className="check pending">檢查懸空與壁厚中…</li>
         )}
       </ul>
-      {(hasOverhang || hasThin) && (
+      {(hasOverhang || hasBridge || hasThin) && (
         <label className="field-check marks-toggle">
           <input type="checkbox" checked={showMarks} onChange={(e) => onShowMarksChange(e.target.checked)} />
           在預覽標示問題區域
@@ -121,14 +128,14 @@ function area(mm2: number) {
   return mm2 >= 100 ? `${(mm2 / 100).toFixed(1)} cm²` : `${mm2.toFixed(0)} mm²`;
 }
 
-function Check({ ok, color, children }: { ok: boolean; color?: string; children: React.ReactNode }) {
+function Check({ ok, note, color, children }: { ok: boolean; note?: boolean; color?: string; children: React.ReactNode }) {
   return (
-    <li className={`check ${ok ? 'ok' : 'warn'}`}>
+    <li className={`check ${note ? 'note' : ok ? 'ok' : 'warn'}`}>
       <span className="check-icon" aria-hidden="true">
-        {ok ? '✓' : '!'}
+        {note ? 'i' : ok ? '✓' : '!'}
       </span>
       <span>{children}</span>
-      {!ok && color && <span className="swatch" style={{ background: color }} aria-hidden="true" />}
+      {(!ok || note) && color && <span className="swatch" style={{ background: color }} aria-hidden="true" />}
     </li>
   );
 }

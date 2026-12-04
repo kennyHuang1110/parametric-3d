@@ -45,6 +45,7 @@ export default function Viewer({ parts, bed, size, fitKey, overBed, marks }: Vie
           parts.map((p, i) => (
             <group key={`marks-${p.name}-${i}`}>
               <MarkMesh part={p} tris={marks[i].overhang} color={MARK_COLORS.overhang} />
+              <MarkMesh part={p} tris={marks[i].bridge} color={MARK_COLORS.bridge} />
               <MarkMesh part={p} tris={marks[i].thin} color={MARK_COLORS.thin} />
             </group>
           ))}
