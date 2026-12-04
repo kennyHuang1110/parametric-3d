@@ -398,6 +398,79 @@ const POSES: Record<string, Pose> = {
     contact: 'feet',
     prop: 'balloon',
   },
+  hurdler: {
+    label: '伸腿坐（手靠膝蓋）',
+    pelvis: [0, 0, 0.075],
+    torso: [0, 178],
+    armL: { target: [-0.16, 0.02, 0.03], pole: [-1, 0.5, 0] },
+    armR: { target: [0.12, -0.15, 0.22], pole: [1, 0.3, 0] },
+    legL: { upper: [-35, 88], lower: [-35, 90] },
+    legR: { target: [0.07, -0.17, 0.04], pole: [0.3, -0.2, 1] },
+    contact: 'floor',
+  },
+  sumo: {
+    label: '蹲馬步',
+    pelvis: [0, 0, 0.2],
+    torso: [0, 180],
+    armL: { upper: [-90, 70], lower: [-90, 10] },
+    armR: { upper: [90, 70], lower: [90, 10] },
+    legL: { upper: [-90, 80], lower: [-90, 2] },
+    legR: { upper: [90, 80], lower: [90, 2] },
+    contact: 'feet',
+  },
+  sidekick: {
+    label: '側踢',
+    pelvis: [0, 0, 0.43],
+    torso: [90, 155],
+    armL: { upper: [-90, 125], lower: [-90, 130] },
+    armR: { upper: [90, 100], lower: [90, 95] },
+    legL: { upper: [-90, 95], lower: [-90, 92] },
+    legR: { upper: [0, 3], lower: [0, 2] },
+    contact: 'floor',
+  },
+  tpose: {
+    label: '雙手平舉',
+    pelvis: [0, 0, 0.43],
+    torso: [0, 180],
+    armL: { upper: [-90, 90], lower: [-90, 92] },
+    armR: { upper: [90, 90], lower: [90, 92] },
+    legL: { upper: [-90, 2], lower: [-90, 1] },
+    legR: { upper: [90, 2], lower: [90, 1] },
+    contact: 'feet',
+  },
+  bridge: {
+    label: '下腰',
+    pelvis: [0, 0, 0.33],
+    torso: [180, 70],
+    head: [180, 20],
+    armL: { target: [-0.1, 0.36, 0.03], pole: [0, 1, 0] },
+    armR: { target: [0.1, 0.36, 0.03], pole: [0, 1, 0] },
+    legL: { target: [-0.08, -0.25, 0.035], pole: [0, -1, 1] },
+    legR: { target: [0.08, -0.25, 0.035], pole: [0, -1, 1] },
+    contact: 'floor',
+  },
+  fold: {
+    label: '彎腰摸地',
+    pelvis: [0, 0, 0.43],
+    torso: [0, 45],
+    head: [0, 25],
+    armL: { target: [-0.07, -0.2, 0.03], pole: [-0.3, 0, 1] },
+    armR: { target: [0.07, -0.2, 0.03], pole: [0.3, 0, 1] },
+    legL: { upper: [-90, 3], lower: [-90, 2] },
+    legR: { upper: [90, 3], lower: [90, 2] },
+    contact: 'floor',
+  },
+  curl: {
+    label: '縮成一團',
+    pelvis: [0, 0, 0.12],
+    torso: [90, 100],
+    head: [60, 110],
+    armL: { target: [0.06, -0.24, 0.17], pole: [0, -0.5, 1] },
+    armR: { target: [0.06, -0.24, 0.07], pole: [0, -0.5, -1] },
+    legL: { target: [-0.05, -0.18, 0.17], pole: [1, -0.5, 0] },
+    legR: { target: [-0.05, -0.18, 0.05], pole: [1, -0.5, 0] },
+    contact: 'floor',
+  },
 };
 
 const PROP_NAMES = { rope: '繩子', magnifier: '放大鏡', umbrella: '雨傘', flag: '旗子', book: '書', rod: '釣竿', box: '箱子', balloon: '氣球' } as const;
@@ -667,6 +740,10 @@ export default defineTemplate({
       prop = Manifold.union([string, knot, body2]);
     }
     if (prop) body = body.subtract(prop);
+    // Drop numerical slivers (hulls of exactly collinear capsules can leave
+    // a speck of a few µm³ floating next to the joint).
+    const bits = body.decompose();
+    if (bits.length > 1) body = Manifold.union(bits.filter((b) => b.volume() > 0.01));
 
     if (v.mirror) {
       body = body.mirror([1, 0, 0]);
