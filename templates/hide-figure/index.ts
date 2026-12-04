@@ -34,7 +34,7 @@ interface Pose {
    */
   contact: 'feet' | 'floor' | 'seat' | 'grip' | 'none';
   /** Prop printed as a second part (own color in 3MF). */
-  prop?: 'rope' | 'magnifier' | 'umbrella' | 'flag' | 'book' | 'rod' | 'box' | 'balloon';
+  prop?: 'rope' | 'magnifier' | 'book' | 'box';
 }
 
 const POSES: Record<string, Pose> = {
@@ -244,30 +244,6 @@ const POSES: Record<string, Pose> = {
     legR: { upper: [90, 4], lower: [90, 2] },
     contact: 'feet',
   },
-  umbrella: {
-    label: '撐傘',
-    pelvis: [0, 0, 0.43],
-    torso: [0, 180],
-    head: [180, 172],
-    armL: { upper: [-90, 12], lower: [-80, 10] },
-    armR: { target: [0.1, -0.13, 0.6], pole: [1, 0.3, -0.5] },
-    legL: { upper: [-90, 6], lower: [-90, 3] },
-    legR: { upper: [90, 6], lower: [90, 3] },
-    contact: 'feet',
-    prop: 'umbrella',
-  },
-  flag: {
-    label: '拿旗子',
-    pelvis: [0, 0, 0.43],
-    torso: [0, 180],
-    head: [20, 172],
-    armL: { target: [-0.1, 0.005, 0.47], pole: [-1, 0.2, 0] },
-    armR: { target: [0.17, -0.05, 0.93], pole: [1, 0, -0.3] },
-    legL: { upper: [-90, 8], lower: [-90, 3] },
-    legR: { upper: [90, 8], lower: [90, 3] },
-    contact: 'feet',
-    prop: 'flag',
-  },
   salute: {
     label: '敬禮',
     pelvis: [0, 0, 0.43],
@@ -364,17 +340,6 @@ const POSES: Record<string, Pose> = {
     legR: { upper: [0, 95], lower: [0, 5] },
     contact: 'floor',
   },
-  fishing: {
-    label: '坐邊緣釣魚',
-    pelvis: [0, 0, 0.5],
-    torso: [180, 172],
-    armL: { target: [-0.02, -0.15, 0.58], pole: [-1, 0, -0.5] },
-    armR: { target: [0.03, -0.18, 0.61], pole: [1, 0, -0.5] },
-    legL: { upper: [-6, 90], lower: [0, 4] },
-    legR: { upper: [6, 90], lower: [0, 8] },
-    contact: 'seat',
-    prop: 'rod',
-  },
   carry: {
     label: '搬箱子',
     pelvis: [0, 0, 0.43],
@@ -385,18 +350,6 @@ const POSES: Record<string, Pose> = {
     legR: { upper: [90, 8], lower: [90, 3] },
     contact: 'feet',
     prop: 'box',
-  },
-  balloon: {
-    label: '拿氣球',
-    pelvis: [0, 0, 0.43],
-    torso: [0, 180],
-    head: [180, 165],
-    armL: { upper: [-90, 14], lower: [-80, 10] },
-    armR: { target: [0.15, -0.05, 0.85], pole: [1, 0, -0.3] },
-    legL: { upper: [-90, 6], lower: [-90, 3] },
-    legR: { upper: [90, 6], lower: [90, 3] },
-    contact: 'feet',
-    prop: 'balloon',
   },
   hurdler: {
     label: '伸腿坐（手靠膝蓋）',
@@ -473,7 +426,9 @@ const POSES: Record<string, Pose> = {
   },
 };
 
-const PROP_NAMES = { rope: '繩子', magnifier: '放大鏡', umbrella: '雨傘', flag: '旗子', book: '書', rod: '釣竿', box: '箱子', balloon: '氣球' } as const;
+const PROP_NAMES = { rope: '繩子', magnifier: '放大鏡', book: '書', box: '箱子' } as const;
+/** Gap (mm) between a printed prop and the hand cut-out it fits into. */
+const CLEAR = 0.2;
 
 // Proportions (figure units): chibi-ish, big head.
 const P = {
@@ -493,7 +448,7 @@ const P = {
 export default defineTemplate({
   id: 'hide-figure',
   name: '躲貓貓小人',
-  description: '藏在家裡角落的小人：大頭、圓滑四肢，多種姿勢（含繩子、放大鏡、雨傘、旗子、書等道具）；接觸面自動削平方便點膠。',
+  description: '藏在家裡角落的小人：大頭、圓滑四肢，多種姿勢（繩子、放大鏡、書、箱子等道具分開列印）；接觸面自動削平方便點膠。',
   params: {
     pose: p.select({
       label: '姿勢',
@@ -511,7 +466,7 @@ export default defineTemplate({
     color: p.color({ label: '顏色', default: '#f4f4f2', group: '顏色' }),
     propColor: p.color({
       label: '道具顏色', default: '#a0714f', group: '顏色',
-      help: '道具（繩子、雨傘、書、氣球等）是另一個零件，3MF 可指定另一色線材。',
+      help: '道具和小人分開印，可以用另一色線材。手上留了 0.2 mm 間隙，印好再套進去或點膠。',
       visibleIf: (v) => !!POSES[v.pose as string]?.prop,
     }),
   },
@@ -631,130 +586,88 @@ export default defineTemplate({
       body = body.add(tab);
     }
 
-    // Props: separate part. The figure is cut around the prop (not the other
-    // way round), so a gripping hand never slices the rope or handle apart.
-    let prop: Manifold | null = null;
-    if (pose.prop === 'rope') {
-      const top = Math.max(...hands.map((h) => h[2])) + 0.14;
-      const x = hands[0][0] / 2 + hands[1][0] / 2, y = hands[0][1];
-      const r = Math.max(0.8, 0.026 * s); // mm; stays printable on small figures
-      const rope = Manifold.cylinder(top * s, r, r, 32).translate([x * s, y * s, 0]);
-      const foot = Manifold.cylinder(0.03 * s, 0.13 * s, 0.13 * s, 48).translate([x * s, y * s, 0]);
-      prop = rope.add(foot);
-    } else if (pose.prop === 'magnifier') {
-      const { CrossSection } = M;
-      // Minimum sizes in mm so the lens stays printable on small figures.
-      const R = lens.r * s, wire = Math.max(1, lens.wire * s), depth = Math.max(1.2, lens.depth * s);
-      const ring = CrossSection.circle(R, 48)
-        .subtract(CrossSection.circle(R - wire, 48))
-        .extrude(depth)
-        .rotate([90, 0, 0]) // ring faces forward (-Y)
-        .translate(add(mm(lensC, s), [0, depth / 2, 0]));
-      const hr2 = Math.max(0.7, 0.018 * s);
-      const a = add(mm(lensC, s), [0, 0, -R + wire / 2]);
-      const b = mm(add(handleEnd, [0.01, 0.005, -0.03]), s);
-      const handle = Manifold.hull([Manifold.sphere(hr2, 20).translate(a), Manifold.sphere(hr2, 20).translate(b)]);
-      prop = ring.add(handle);
-    } else if (pose.prop === 'umbrella') {
-      // Shaft through the right hand, dome canopy clear of the head, J handle.
-      const hand = hands[1];
-      const r = Math.max(0.8, 0.018 * s); // mm
-      const t = Math.max(1, 0.025 * s); // canopy shell, mm
-      const apexZ = head[2] + hr + 0.17;
-      const a = 0.32, depth = 0.12; // canopy radius and height (figure units)
-      const Rs = (a * a + depth * depth) / (2 * depth);
-      const centre: V3 = [hand[0], hand[1], apexZ - Rs];
-      const canopy = Manifold.sphere(Rs * s, 96)
-        .subtract(Manifold.sphere(Rs * s - t, 96))
-        .translate(mm(centre, s))
-        .trimByPlane([0, 0, 1], (apexZ - depth) * s)
-        // Rounded bead on the rim instead of a knife edge.
-        .add(
-          M.CrossSection.circle(t * 0.75, 16)
-            .translate([a * s - t * 0.4, 0])
-            .revolve(96)
-            .translate(mm([hand[0], hand[1], apexZ - depth], s)),
-        );
-      const bottom = hand[2] - 0.08;
-      const rod = (p: V3, q: V3) => Manifold.hull([Manifold.sphere(r, 16).translate(p), Manifold.sphere(r, 16).translate(q)]);
-      const pieces2 = [canopy, rod(mm([hand[0], hand[1], bottom], s), mm([hand[0], hand[1], apexZ + 0.015], s))];
-      // J hook: half circle curling out to +X under the shaft.
-      const hookR = 0.035, hc: V3 = [hand[0] + hookR, hand[1], bottom];
-      const pts: V3[] = [];
-      for (let k = 0; k <= 8; k++) {
-        const ang = Math.PI + (Math.PI * k) / 8;
-        pts.push(mm(add(hc, [hookR * Math.cos(ang), 0, hookR * Math.sin(ang)]), s));
+    // Props print as their own object next to the figure. `grow` inflates
+    // every size: grow 0 is the printed prop, grow CLEAR cuts the hands so
+    // the printed prop slides in afterwards (or sits in the dent for glue).
+    const makeProp = (g: number): Manifold | null => {
+      if (pose.prop === 'rope') {
+        // Straight rope through both fists, foot disc at the bottom: thread
+        // it down through the hands from the top.
+        const top = Math.max(...hands.map((h) => h[2])) + 0.14;
+        const x = hands[0][0] / 2 + hands[1][0] / 2, y = hands[0][1];
+        const r = Math.max(0.8, 0.026 * s) + g; // mm; stays printable on small figures
+        const rope = Manifold.cylinder(top * s, r, r, 32).translate([x * s, y * s, 0]);
+        const foot = Manifold.cylinder(0.03 * s, 0.13 * s + g, 0.13 * s + g, 48).translate([x * s, y * s, 0]);
+        return rope.add(foot);
       }
-      for (let k = 0; k + 1 < pts.length; k++) pieces2.push(rod(pts[k], pts[k + 1]));
-      prop = Manifold.union(pieces2);
-    } else if (pose.prop === 'flag') {
-      // Pole through the raised right hand, waving cloth at the top.
-      const hand = hands[1];
-      const r = Math.max(0.8, 0.016 * s);
-      const t = Math.max(1, 0.02 * s);
-      const top = hand[2] + 0.36;
-      const pole = Manifold.hull([
-        Manifold.sphere(r, 16).translate(mm([hand[0], hand[1], hand[2] - 0.22], s)),
-        Manifold.sphere(r * 1.6, 16).translate(mm([hand[0], hand[1], top + 0.02], s)),
-      ]);
-      const w = 0.26, h = 0.17, n = 12;
-      const slab = (k: number) => {
-        const u = k / n;
-        const y = 0.025 * Math.sin(u * 2 * Math.PI) * u; // wave grows toward the free edge
-        return Manifold.cube([0.001 * s, t, h * s], true).translate(mm([hand[0] + u * w, hand[1] + y, top - h / 2 - 0.01], s));
-      };
-      const cloth: Manifold[] = [];
-      for (let k = 0; k < n; k++) cloth.push(Manifold.hull([slab(k), slab(k + 1)]));
-      prop = Manifold.union([pole, ...cloth]);
-    } else if (pose.prop === 'book') {
-      // Open book held up in both hands: two pages in a shallow V around a
-      // vertical spine, tilted back toward the face.
-      const t = Math.max(1, 0.02 * s);
-      const pw = 0.11 * s, ph = 0.15 * s;
-      const page = Manifold.cube([pw + t / 2, t, ph]).translate([-t / 2, -t / 2, 0]).rotate([0, 0, 18]);
-      prop = page
-        .add(page.mirror([1, 0, 0]))
-        .rotate([20, 0, 0]) // top leans away from the reader
-        .translate(mm([0, -0.19, 0.26], s));
-    } else if (pose.prop === 'rod') {
-      // Rod through both hands, angled up and forward; line straight down
-      // from the tip to a bobber.
-      const r = Math.max(0.8, 0.014 * s), lineR = Math.max(0.7, 0.008 * s);
-      const grip = scale(add(hands[0], hands[1]), 0.5);
-      const along = normalize([0, -0.8, 0.6]);
-      const butt = add(grip, scale(along, -0.1));
-      const tip = add(grip, scale(along, 0.45));
-      const ball = (c: V3, rr: number) => Manifold.sphere(rr, 16).translate(mm(c, s));
-      const rod = Manifold.hull([ball(butt, r * 1.3), ball(tip, r * 0.8)]);
-      const bob: V3 = [tip[0], tip[1], 0.12];
-      const line = Manifold.hull([ball(tip, lineR), ball(bob, lineR)]);
-      prop = Manifold.union([rod, line, Manifold.sphere(0.028 * s, 24).translate(mm(bob, s))]);
-    } else if (pose.prop === 'box') {
-      // Cardboard box held against the chest, hands on its sides.
-      const bw = Math.abs(hands[1][0] - hands[0][0]) - P.limb;
-      prop = Manifold.cube([bw * s, 0.16 * s, 0.16 * s], true).translate(mm([0, -0.17, 0.52], s));
-    } else if (pose.prop === 'balloon') {
-      const hand = hands[1];
-      const lineR = Math.max(0.7, 0.008 * s);
-      const knotZ = hand[2] + 0.4;
-      const ball = (c: V3, rr: number) => Manifold.sphere(rr, 16).translate(mm(c, s));
-      const string = Manifold.hull([ball(add(hand, [0, 0, -0.06]), lineR), ball([hand[0], hand[1], knotZ], lineR)]);
-      const knot = Manifold.cylinder(0.035 * s, 0.012 * s, 0.025 * s, 24).translate(mm([hand[0], hand[1], knotZ - 0.01], s));
-      const body2 = Manifold.sphere(0.13 * s, 64).scale([1, 1, 1.2]).translate(mm([hand[0], hand[1], knotZ + 0.02 + 0.13 * 1.2], s));
-      prop = Manifold.union([string, knot, body2]);
-    }
-    if (prop) body = body.subtract(prop);
-    // Drop numerical slivers (hulls of exactly collinear capsules can leave
-    // a speck of a few µm³ floating next to the joint).
+      if (pose.prop === 'magnifier') {
+        const { CrossSection } = M;
+        // Minimum sizes in mm so the lens stays printable on small figures.
+        const R = lens.r * s + g, wire = Math.max(1, lens.wire * s) + 2 * g, depth = Math.max(1.2, lens.depth * s) + 2 * g;
+        const ring = CrossSection.circle(R, 48)
+          .subtract(CrossSection.circle(R - wire, 48))
+          .extrude(depth)
+          .rotate([90, 0, 0]) // ring faces forward (-Y)
+          .translate(add(mm(lensC, s), [0, depth / 2, 0]));
+        const hr2 = Math.max(0.7, 0.018 * s) + g;
+        const a = add(mm(lensC, s), [0, 0, -R + wire / 2]);
+        const b = mm(add(handleEnd, [0.01, 0.005, -0.03]), s);
+        const handle = Manifold.hull([Manifold.sphere(hr2, 20).translate(a), Manifold.sphere(hr2, 20).translate(b)]);
+        return ring.add(handle);
+      }
+      if (pose.prop === 'book') {
+        // Open book held up in both hands: two pages in a shallow V around a
+        // vertical spine, tilted back toward the face.
+        const t = Math.max(1, 0.02 * s) + 2 * g;
+        const pw = 0.11 * s + g, ph = 0.15 * s + 2 * g;
+        const page = Manifold.cube([pw + t / 2, t, ph]).translate([-t / 2, -t / 2, -g]).rotate([0, 0, 18]);
+        return page
+          .add(page.mirror([1, 0, 0]))
+          .rotate([20, 0, 0]) // top leans away from the reader
+          .translate(mm([0, -0.19, 0.26], s));
+      }
+      if (pose.prop === 'box') {
+        // Cardboard box held against the chest, hands on its sides.
+        const bw = Math.abs(hands[1][0] - hands[0][0]) - P.limb;
+        return Manifold.cube([bw * s + 2 * g, 0.16 * s + 2 * g, 0.16 * s + 2 * g], true).translate(mm([0, -0.17, 0.52], s));
+      }
+      return null;
+    };
+    let prop = makeProp(0);
+    if (prop) body = body.subtract(makeProp(CLEAR)!);
+    // Drop specks: hulls of exactly collinear capsules can leave a few µm³
+    // floating next to a joint, and on tiny thin-limbed figures the prop
+    // cut-out can be wider than the hand and leave a crumb of it behind.
     const bits = body.decompose();
-    if (bits.length > 1) body = Manifold.union(bits.filter((b) => b.volume() > 0.01));
+    if (bits.length > 1) {
+      const biggest = Math.max(...bits.map((b) => b.volume()));
+      body = Manifold.union(bits.filter((b) => b.volume() > biggest * 0.01));
+    }
 
     if (v.mirror) {
       body = body.mirror([1, 0, 0]);
       prop = prop?.mirror([1, 0, 0]) ?? null;
     }
     const parts = [{ name: '小人', color: v.color, object: '躲貓貓小人', solid: body }];
-    if (prop) parts.push({ name: PROP_NAMES[pose.prop!], color: v.propColor, object: '躲貓貓小人', solid: prop });
+    if (prop) {
+      // Print orientation: the magnifier lies flat (ring on the bed); the
+      // others already stand on a flat face. Then park it beside the figure.
+      if (pose.prop === 'magnifier') {
+        // Ring face down, handle tilting up. The handle's round end pokes a
+        // little below the ring, so flatten the bottom 0.25 mm.
+        prop = prop.rotate([90, 0, 0]);
+        prop = prop.trimByPlane([0, 0, 1], prop.boundingBox().min[2] + 0.25);
+      }
+      if (pose.prop === 'book') prop = prop.rotate([-20, 0, 0]); // stand the V upright on its bottom edges
+      const fb = body.boundingBox(), pb = prop.boundingBox();
+      prop = prop.translate([
+        fb.max[0] + 5 - pb.min[0],
+        (fb.min[1] + fb.max[1]) / 2 - (pb.min[1] + pb.max[1]) / 2,
+        fb.min[2] - pb.min[2], // same bed as the figure
+      ]);
+      const name = PROP_NAMES[pose.prop!];
+      parts.push({ name, color: v.propColor, object: name, solid: prop });
+    }
     return { parts };
   },
 });
