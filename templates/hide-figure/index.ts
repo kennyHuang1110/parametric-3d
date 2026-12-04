@@ -34,7 +34,7 @@ interface Pose {
    */
   contact: 'feet' | 'floor' | 'seat' | 'grip' | 'none';
   /** Prop printed as a second part (own color in 3MF). */
-  prop?: 'rope' | 'magnifier' | 'umbrella' | 'flag' | 'book';
+  prop?: 'rope' | 'magnifier' | 'umbrella' | 'flag' | 'book' | 'rod' | 'box' | 'balloon';
 }
 
 const POSES: Record<string, Pose> = {
@@ -333,9 +333,74 @@ const POSES: Record<string, Pose> = {
     contact: 'floor',
     prop: 'book',
   },
+  sneak: {
+    label: '躡手躡腳',
+    pelvis: [0, 0, 0.38],
+    torso: [0, 160],
+    head: [0, 165],
+    armL: { target: [-0.06, -0.2, 0.6], pole: [-1, 0.3, 0.3] },
+    armR: { target: [0.06, -0.2, 0.6], pole: [1, 0.3, 0.3] },
+    legL: { upper: [0, 25], lower: [0, 3] },
+    legR: { upper: [180, 20], lower: [180, 25] },
+    contact: 'feet',
+  },
+  sleep: {
+    label: '側躺睡覺',
+    pelvis: [0, 0, 0.12],
+    torso: [90, 92],
+    armL: { target: [0.12, -0.2, 0.06], pole: [0, -1, 0.2] },
+    armR: { target: [0.3, -0.15, 0.035], pole: [-1, -0.3, 0] },
+    legL: { target: [-0.15, -0.15, 0.1], pole: [0, -1, 0.3] },
+    legR: { target: [-0.2, -0.1, 0.04], pole: [0, -1, 0] },
+    contact: 'floor',
+  },
+  balance: {
+    label: '單腳平衡',
+    pelvis: [0, 0, 0.43],
+    torso: [0, 180],
+    armL: { upper: [-90, 95], lower: [-90, 92] },
+    armR: { upper: [90, 95], lower: [90, 92] },
+    legL: { upper: [-90, 3], lower: [-90, 2] },
+    legR: { upper: [0, 95], lower: [0, 5] },
+    contact: 'floor',
+  },
+  fishing: {
+    label: '坐邊緣釣魚',
+    pelvis: [0, 0, 0.5],
+    torso: [180, 172],
+    armL: { target: [-0.02, -0.15, 0.58], pole: [-1, 0, -0.5] },
+    armR: { target: [0.03, -0.18, 0.61], pole: [1, 0, -0.5] },
+    legL: { upper: [-6, 90], lower: [0, 4] },
+    legR: { upper: [6, 90], lower: [0, 8] },
+    contact: 'seat',
+    prop: 'rod',
+  },
+  carry: {
+    label: '搬箱子',
+    pelvis: [0, 0, 0.43],
+    torso: [180, 175],
+    armL: { target: [-0.105, -0.17, 0.52], pole: [-1, 0.3, -0.5] },
+    armR: { target: [0.105, -0.17, 0.52], pole: [1, 0.3, -0.5] },
+    legL: { upper: [-90, 8], lower: [-90, 3] },
+    legR: { upper: [90, 8], lower: [90, 3] },
+    contact: 'feet',
+    prop: 'box',
+  },
+  balloon: {
+    label: '拿氣球',
+    pelvis: [0, 0, 0.43],
+    torso: [0, 180],
+    head: [180, 165],
+    armL: { upper: [-90, 14], lower: [-80, 10] },
+    armR: { target: [0.15, -0.05, 0.85], pole: [1, 0, -0.3] },
+    legL: { upper: [-90, 6], lower: [-90, 3] },
+    legR: { upper: [90, 6], lower: [90, 3] },
+    contact: 'feet',
+    prop: 'balloon',
+  },
 };
 
-const PROP_NAMES = { rope: '繩子', magnifier: '放大鏡', umbrella: '雨傘', flag: '旗子', book: '書' } as const;
+const PROP_NAMES = { rope: '繩子', magnifier: '放大鏡', umbrella: '雨傘', flag: '旗子', book: '書', rod: '釣竿', box: '箱子', balloon: '氣球' } as const;
 
 // Proportions (figure units): chibi-ish, big head.
 const P = {
@@ -373,7 +438,7 @@ export default defineTemplate({
     color: p.color({ label: '顏色', default: '#f4f4f2', group: '顏色' }),
     propColor: p.color({
       label: '道具顏色', default: '#a0714f', group: '顏色',
-      help: '繩子、放大鏡、雨傘、旗子、書是另一個零件，3MF 可指定另一色線材。',
+      help: '道具（繩子、雨傘、書、氣球等）是另一個零件，3MF 可指定另一色線材。',
       visibleIf: (v) => !!POSES[v.pose as string]?.prop,
     }),
   },
@@ -574,6 +639,32 @@ export default defineTemplate({
         .add(page.mirror([1, 0, 0]))
         .rotate([20, 0, 0]) // top leans away from the reader
         .translate(mm([0, -0.19, 0.26], s));
+    } else if (pose.prop === 'rod') {
+      // Rod through both hands, angled up and forward; line straight down
+      // from the tip to a bobber.
+      const r = Math.max(0.8, 0.014 * s), lineR = Math.max(0.7, 0.008 * s);
+      const grip = scale(add(hands[0], hands[1]), 0.5);
+      const along = normalize([0, -0.8, 0.6]);
+      const butt = add(grip, scale(along, -0.1));
+      const tip = add(grip, scale(along, 0.45));
+      const ball = (c: V3, rr: number) => Manifold.sphere(rr, 16).translate(mm(c, s));
+      const rod = Manifold.hull([ball(butt, r * 1.3), ball(tip, r * 0.8)]);
+      const bob: V3 = [tip[0], tip[1], 0.12];
+      const line = Manifold.hull([ball(tip, lineR), ball(bob, lineR)]);
+      prop = Manifold.union([rod, line, Manifold.sphere(0.028 * s, 24).translate(mm(bob, s))]);
+    } else if (pose.prop === 'box') {
+      // Cardboard box held against the chest, hands on its sides.
+      const bw = Math.abs(hands[1][0] - hands[0][0]) - P.limb;
+      prop = Manifold.cube([bw * s, 0.16 * s, 0.16 * s], true).translate(mm([0, -0.17, 0.52], s));
+    } else if (pose.prop === 'balloon') {
+      const hand = hands[1];
+      const lineR = Math.max(0.7, 0.008 * s);
+      const knotZ = hand[2] + 0.4;
+      const ball = (c: V3, rr: number) => Manifold.sphere(rr, 16).translate(mm(c, s));
+      const string = Manifold.hull([ball(add(hand, [0, 0, -0.06]), lineR), ball([hand[0], hand[1], knotZ], lineR)]);
+      const knot = Manifold.cylinder(0.035 * s, 0.012 * s, 0.025 * s, 24).translate(mm([hand[0], hand[1], knotZ - 0.01], s));
+      const body2 = Manifold.sphere(0.13 * s, 64).scale([1, 1, 1.2]).translate(mm([hand[0], hand[1], knotZ + 0.02 + 0.13 * 1.2], s));
+      prop = Manifold.union([string, knot, body2]);
     }
     if (prop) body = body.subtract(prop);
 
