@@ -2,7 +2,7 @@
 
 自用的網頁版參數化建模工具：用 TypeScript 寫模板，調滑桿即時預覽，匯出 STL 送進切片軟體。
 
-規格與架構見 [docs/SPEC.md](docs/SPEC.md)。
+規格與架構見 [docs/SPEC.md](docs/SPEC.md)；匯出後怎麼切片、送到印表機見 [docs/PRINTING.md](docs/PRINTING.md)。
 
 ## 執行
 
