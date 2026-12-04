@@ -13,7 +13,11 @@ import type { Manifold } from 'manifold-3d';
 
 type V3 = [number, number, number];
 type Dir = [number, number];
-type Limb = { upper: Dir; lower: Dir };
+/**
+ * A limb is either two directions (upper, lower segment), or a target point
+ * for the hand/foot plus a pole direction the elbow/knee bends toward (IK).
+ */
+type Limb = { upper: Dir; lower: Dir } | { target: V3; pole: V3 };
 
 interface Pose {
   label: string;
@@ -28,7 +32,9 @@ interface Pose {
    * Which surface to flatten for gluing: 'feet' levels both feet then flattens
    * the soles; 'floor' just flattens whatever is lowest (butt, belly, hands).
    */
-  contact: 'feet' | 'floor' | 'seat' | 'grip';
+  contact: 'feet' | 'floor' | 'seat' | 'grip' | 'none';
+  /** Prop printed as a second part (own color in 3MF). */
+  prop?: 'rope' | 'magnifier';
 }
 
 const POSES: Record<string, Pose> = {
@@ -126,6 +132,52 @@ const POSES: Record<string, Pose> = {
     legR: { upper: [90, 160], lower: [0, 115] },
     contact: 'floor',
   },
+  rope: {
+    label: '爬繩子',
+    pelvis: [0, 0.02, 0.6],
+    torso: [0, 180],
+    head: [180, 165],
+    armL: { target: [-0.005, -0.17, 1.02], pole: [-1, 0, -0.2] },
+    armR: { target: [0.005, -0.17, 0.86], pole: [1, 0, -0.4] },
+    legL: { target: [-0.02, -0.17, 0.3], pole: [-0.5, -1, 0.3] },
+    legR: { upper: [20, 15], lower: [5, 5] },
+    contact: 'none',
+    prop: 'rope',
+  },
+  magnifier: {
+    label: '拿放大鏡',
+    pelvis: [0, 0, 0.43],
+    torso: [0, 165],
+    head: [0, 145],
+    armL: { target: [-0.06, 0.1, 0.5], pole: [-1, 0.3, 0] },
+    armR: { upper: [0, 90], lower: [0, 90] }, // replaced: the hand holds the handle
+    legL: { upper: [-90, 6], lower: [-90, 3] },
+    legR: { upper: [90, 10], lower: [90, 3] },
+    contact: 'feet',
+    prop: 'magnifier',
+  },
+  wallsit: {
+    label: '靠牆坐',
+    pelvis: [0, 0, 0.075],
+    torso: [180, 168],
+    head: [0, 180],
+    armL: { target: [-0.08, -0.14, 0.13], pole: [-1, 0, 0.2] },
+    armR: { target: [0.08, -0.14, 0.13], pole: [1, 0, 0.2] },
+    legL: { upper: [-6, 88], lower: [-3, 90] },
+    legR: { upper: [6, 88], lower: [3, 92] },
+    contact: 'floor',
+  },
+  supine: {
+    label: '躺著翹腳',
+    pelvis: [0, 0, 0.075],
+    torso: [180, 90],
+    head: [180, 120],
+    armL: { target: [-0.07, 0.4, 0.05], pole: [-1, 0, 0.5] },
+    armR: { target: [0.07, 0.4, 0.05], pole: [1, 0, 0.5] },
+    legL: { target: [-0.05, -0.3, 0.04], pole: [0, 0, 1] },
+    legR: { target: [0, -0.33, 0.3], pole: [0, 0, 1] },
+    contact: 'floor',
+  },
 };
 
 // Proportions (figure units): chibi-ish, big head.
@@ -146,7 +198,7 @@ const P = {
 export default defineTemplate({
   id: 'hide-figure',
   name: '躲貓貓小人',
-  description: '藏在家裡角落的小人：大頭、圓滑四肢，五種姿勢；接觸面自動削平方便點膠。',
+  description: '藏在家裡角落的小人：大頭、圓滑四肢，多種姿勢（含繩子、放大鏡道具）；接觸面自動削平方便點膠。',
   params: {
     pose: p.select({
       label: '姿勢',
@@ -162,6 +214,11 @@ export default defineTemplate({
       help: '身高 40 mm 以下建議調粗，太細的手腳不好印。',
     }),
     color: p.color({ label: '顏色', default: '#f4f4f2', group: '顏色' }),
+    propColor: p.color({
+      label: '道具顏色', default: '#a0714f', group: '顏色',
+      help: '繩子、放大鏡是另一個零件，3MF 可指定另一色線材。',
+      visibleIf: (v) => !!POSES[v.pose as string]?.prop,
+    }),
   },
 
   build: ({ v, M }) => {
@@ -178,7 +235,8 @@ export default defineTemplate({
     const up = dir(pose.torso);
     // Shoulder/hip axis. Keep it pointing to +X: upside down (handstand) the
     // cross product flips, which would hang the left arm on the right shoulder.
-    let side = normalize(cross(up, [0, -1, 0]));
+    const c = cross(up, [0, -1, 0]);
+    let side: V3 = Math.hypot(...c) < 1e-6 ? [1, 0, 0] : normalize(c);
     if (side[0] < 0) side = scale(side, -1);
     const pelvis = pose.pelvis;
     const chest = add(pelvis, scale(up, P.torsoLen));
@@ -195,38 +253,50 @@ export default defineTemplate({
     const hipL = add(add(pelvis, scale(side, -P.hip)), scale(up, -0.03));
     const hipR = add(add(pelvis, scale(side, P.hip)), scale(up, -0.03));
 
+    // Magnifier: ring in front of the face, handle down to the right hand.
+    const lens = { r: 0.075, wire: 0.024, depth: 0.03 };
+    const lensC: V3 = add(head, [0.02, -(hr + 0.08), -0.03]);
+    const handleEnd: V3 = add(lensC, [0.02, 0.03, -lens.r - 0.1]);
+    const armR: Limb = pose.prop === 'magnifier' ? { target: handleEnd, pole: [1, 0.3, -0.5] } : pose.armR;
+
     const hands: V3[] = [];
-    for (const [start, limb] of [[shoulderL, pose.armL], [shoulderR, pose.armR]] as const) {
-      const elbow = add(start, scale(dir(limb.upper), P.upperArm));
-      const hand = add(elbow, scale(dir(limb.lower), P.foreArm));
+    for (const [start, limb] of [[shoulderL, pose.armL], [shoulderR, armR]] as const) {
+      const [elbow, hand] = solveLimb(start, limb, P.upperArm, P.foreArm);
       pieces.push(capsule(start, elbow, lr), capsule(elbow, hand, lr * 0.92), sphere(hand, lr * 1.25));
       hands.push(hand);
     }
 
     // Legs: for standing poses, stretch the higher shin so both feet reach the floor.
     const legs = [[hipL, pose.legL], [hipR, pose.legR]] as const;
-    const knees = legs.map(([hip, limb]) => add(hip, scale(dir(limb.upper), P.thigh)));
-    const shinLen = legs.map(() => P.shin);
+    const solved = legs.map(([hip, limb]) => solveLimb(hip, limb, P.thigh, P.shin));
+    const knees = solved.map(([k]) => k);
+    const ankles = solved.map(([, a]) => a);
     if (pose.contact === 'feet') {
-      const footZ = legs.map(([, limb], i) => knees[i][2] + dir(limb.lower)[2] * P.shin);
-      const low = Math.min(...footZ);
+      // Direction-defined legs: stretch the higher shin so both feet reach the floor.
+      const low = Math.min(...ankles.map((a) => a[2]));
       legs.forEach(([, limb], i) => {
-        const dz = dir(limb.lower)[2];
-        if (dz < -0.2) shinLen[i] += (footZ[i] - low) / -dz;
+        if (!('lower' in limb)) return;
+        const d = dir(limb.lower);
+        if (d[2] < -0.2) ankles[i] = add(ankles[i], scale(d, (ankles[i][2] - low) / -d[2]));
       });
     }
-    const feet: V3[] = [];
-    legs.forEach(([hip, limb], i) => {
-      const knee = knees[i];
-      const ankle = add(knee, scale(dir(limb.lower), shinLen[i]));
+    legs.forEach(([hip], i) => {
+      const knee = knees[i], ankle = ankles[i];
       pieces.push(capsule(hip, knee, lr * 1.15), capsule(knee, ankle, lr * 1.0));
-      // Foot: a flattened ellipsoid pointing forward.
-      pieces.push(
-        Manifold.sphere(lr * 1.3 * s, 24)
-          .scale([1, 1.7, 0.75])
-          .translate(mm(add(ankle, [0, -lr * 0.8, -lr * 0.35]), s)),
-      );
-      feet.push(ankle);
+      const shin = normalize(sub(ankle, knee));
+      if (shin[2] < -0.5) {
+        // Standing-ish: a flattened ellipsoid pointing forward.
+        pieces.push(
+          Manifold.sphere(lr * 1.3 * s, 24)
+            .scale([1, 1.7, 0.75])
+            .translate(mm(add(ankle, [0, -lr * 0.8, -lr * 0.35]), s)),
+        );
+      } else {
+        // Leg stretched out or raised: toes point up, square to the shin.
+        const up: V3 = [0, 0, 1];
+        const toes = normalize(sub(up, scale(shin, dot(up, shin))));
+        pieces.push(Manifold.hull([sphere(ankle, lr * 1.15), sphere(add(ankle, scale(toes, lr * 1.3)), lr * 0.95)]));
+      }
     });
 
     let body = Manifold.union(pieces);
@@ -247,7 +317,7 @@ export default defineTemplate({
         seatZ - 1,
       ]);
       body = body.subtract(shave);
-    } else {
+    } else if (pose.contact === 'grip') {
       // Grip tab: a flat strip under the hands reaching back over the shelf.
       const top = Math.max(...hands.map((h) => h[2])) * s;
       const xs = hands.map((h) => h[0] * s);
@@ -262,8 +332,40 @@ export default defineTemplate({
       body = body.add(tab);
     }
 
-    if (v.mirror) body = body.mirror([1, 0, 0]);
-    return { parts: [{ name: '小人', color: v.color, solid: body }] };
+    // Props: separate part. The figure is cut around the prop (not the other
+    // way round), so a gripping hand never slices the rope or handle apart.
+    let prop: Manifold | null = null;
+    if (pose.prop === 'rope') {
+      const top = Math.max(...hands.map((h) => h[2])) + 0.14;
+      const x = hands[0][0] / 2 + hands[1][0] / 2, y = hands[0][1];
+      const r = Math.max(0.8, 0.026 * s); // mm; stays printable on small figures
+      const rope = Manifold.cylinder(top * s, r, r, 32).translate([x * s, y * s, 0]);
+      const foot = Manifold.cylinder(0.03 * s, 0.13 * s, 0.13 * s, 48).translate([x * s, y * s, 0]);
+      prop = rope.add(foot);
+    } else if (pose.prop === 'magnifier') {
+      const { CrossSection } = M;
+      // Minimum sizes in mm so the lens stays printable on small figures.
+      const R = lens.r * s, wire = Math.max(1, lens.wire * s), depth = Math.max(1.2, lens.depth * s);
+      const ring = CrossSection.circle(R, 48)
+        .subtract(CrossSection.circle(R - wire, 48))
+        .extrude(depth)
+        .rotate([90, 0, 0]) // ring faces forward (-Y)
+        .translate(add(mm(lensC, s), [0, depth / 2, 0]));
+      const hr2 = Math.max(0.7, 0.018 * s);
+      const a = add(mm(lensC, s), [0, 0, -R + wire / 2]);
+      const b = mm(add(handleEnd, [0.01, 0.005, -0.03]), s);
+      const handle = Manifold.hull([Manifold.sphere(hr2, 20).translate(a), Manifold.sphere(hr2, 20).translate(b)]);
+      prop = ring.add(handle);
+    }
+    if (prop) body = body.subtract(prop);
+
+    if (v.mirror) {
+      body = body.mirror([1, 0, 0]);
+      prop = prop?.mirror([1, 0, 0]) ?? null;
+    }
+    const parts = [{ name: '小人', color: v.color, object: '躲貓貓小人', solid: body }];
+    if (prop) parts.push({ name: pose.prop === 'rope' ? '繩子' : '放大鏡', color: v.propColor, object: '躲貓貓小人', solid: prop });
+    return { parts };
   },
 });
 
@@ -274,6 +376,8 @@ function dir([yaw, pitch]: Dir): V3 {
   return [Math.sin(p) * Math.sin(y), -Math.sin(p) * Math.cos(y), -Math.cos(p)];
 }
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const scale = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const normalize = (a: V3): V3 => {
@@ -281,3 +385,24 @@ const normalize = (a: V3): V3 => {
   return [a[0] / l, a[1] / l, a[2] / l];
 };
 const mm = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s];
+
+/**
+ * Joint and end positions of a two-segment limb. Direction limbs just chain;
+ * target limbs use two-bone IK: the end reaches the target (or as close as the
+ * limb allows) and the middle joint bends toward the pole direction.
+ */
+function solveLimb(start: V3, limb: Limb, l1: number, l2: number): [V3, V3] {
+  if ('upper' in limb) {
+    const mid = add(start, scale(dir(limb.upper), l1));
+    return [mid, add(mid, scale(dir(limb.lower), l2))];
+  }
+  const toTarget = sub(limb.target, start);
+  const d = Math.min(Math.hypot(...toTarget), l1 + l2 - 1e-4, Infinity);
+  const axis = normalize(toTarget);
+  const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+  const h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+  let bend = sub(limb.pole, scale(axis, dot(limb.pole, axis)));
+  bend = Math.hypot(...bend) < 1e-6 ? [0, 0, 1] : normalize(bend);
+  const mid = add(add(start, scale(axis, a)), scale(bend, h));
+  return [mid, add(start, scale(axis, d))];
+}
