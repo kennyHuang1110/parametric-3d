@@ -34,7 +34,7 @@ interface Pose {
    */
   contact: 'feet' | 'floor' | 'seat' | 'grip' | 'none';
   /** Prop printed as a second part (own color in 3MF). */
-  prop?: 'rope' | 'magnifier' | 'umbrella' | 'flag';
+  prop?: 'rope' | 'magnifier' | 'umbrella' | 'flag' | 'book';
 }
 
 const POSES: Record<string, Pose> = {
@@ -268,9 +268,74 @@ const POSES: Record<string, Pose> = {
     contact: 'feet',
     prop: 'flag',
   },
+  salute: {
+    label: '敬禮',
+    pelvis: [0, 0, 0.43],
+    torso: [0, 180],
+    armL: { upper: [-90, 6], lower: [-90, 4] },
+    armR: { target: [0.07, -0.1, 0.88], pole: [1, -0.2, 0] },
+    legL: { upper: [-90, 3], lower: [-90, 2] },
+    legR: { upper: [90, 3], lower: [90, 2] },
+    contact: 'feet',
+  },
+  point: {
+    label: '指向前方',
+    pelvis: [0, 0, 0.43],
+    torso: [0, 177],
+    head: [0, 175],
+    armL: { target: [-0.1, 0.005, 0.47], pole: [-1, 0.2, 0] },
+    armR: { upper: [12, 100], lower: [8, 96] },
+    legL: { upper: [-90, 6], lower: [-90, 3] },
+    legR: { upper: [30, 12], lower: [90, 3] },
+    contact: 'feet',
+  },
+  count: {
+    label: '摀眼數數',
+    pelvis: [0, 0, 0.43],
+    torso: [0, 176],
+    head: [0, 165],
+    armL: { target: [-0.04, -0.16, 0.8], pole: [-1, -0.3, -0.8] },
+    armR: { target: [0.04, -0.16, 0.8], pole: [1, -0.3, -0.8] },
+    legL: { upper: [-90, 4], lower: [-90, 2] },
+    legR: { upper: [90, 4], lower: [90, 2] },
+    contact: 'feet',
+  },
+  kneel: {
+    label: '跪坐',
+    pelvis: [0, 0, 0.145],
+    torso: [0, 180],
+    armL: { target: [-0.06, -0.12, 0.13], pole: [-1, 0.3, -0.3] },
+    armR: { target: [0.06, -0.12, 0.13], pole: [1, 0.3, -0.3] },
+    legL: { target: [-0.05, 0.02, 0.04], pole: [0, -1, 0] },
+    legR: { target: [0.05, 0.02, 0.04], pole: [0, -1, 0] },
+    contact: 'floor',
+  },
+  crawl: {
+    label: '爬行',
+    pelvis: [0, 0.1, 0.26],
+    torso: [0, 95],
+    head: [0, 125],
+    armL: { target: [-0.1, -0.14, 0.03], pole: [0, 1, 0] },
+    armR: { target: [0.1, -0.14, 0.03], pole: [0, 1, 0] },
+    legL: { upper: [-5, 3], lower: [180, 88] },
+    legR: { upper: [5, 3], lower: [180, 88] },
+    contact: 'floor',
+  },
+  read: {
+    label: '坐著看書',
+    pelvis: [0, 0, 0.075],
+    torso: [180, 172],
+    head: [0, 150],
+    armL: { target: [-0.1, -0.165, 0.29], pole: [-1, 0, -0.5] },
+    armR: { target: [0.1, -0.165, 0.29], pole: [1, 0, -0.5] },
+    legL: { upper: [-6, 88], lower: [-3, 90] },
+    legR: { upper: [6, 88], lower: [3, 90] },
+    contact: 'floor',
+    prop: 'book',
+  },
 };
 
-const PROP_NAMES = { rope: '繩子', magnifier: '放大鏡', umbrella: '雨傘', flag: '旗子' } as const;
+const PROP_NAMES = { rope: '繩子', magnifier: '放大鏡', umbrella: '雨傘', flag: '旗子', book: '書' } as const;
 
 // Proportions (figure units): chibi-ish, big head.
 const P = {
@@ -290,7 +355,7 @@ const P = {
 export default defineTemplate({
   id: 'hide-figure',
   name: '躲貓貓小人',
-  description: '藏在家裡角落的小人：大頭、圓滑四肢，多種姿勢（含繩子、放大鏡、雨傘、旗子道具）；接觸面自動削平方便點膠。',
+  description: '藏在家裡角落的小人：大頭、圓滑四肢，多種姿勢（含繩子、放大鏡、雨傘、旗子、書等道具）；接觸面自動削平方便點膠。',
   params: {
     pose: p.select({
       label: '姿勢',
@@ -308,7 +373,7 @@ export default defineTemplate({
     color: p.color({ label: '顏色', default: '#f4f4f2', group: '顏色' }),
     propColor: p.color({
       label: '道具顏色', default: '#a0714f', group: '顏色',
-      help: '繩子、放大鏡、雨傘、旗子是另一個零件，3MF 可指定另一色線材。',
+      help: '繩子、放大鏡、雨傘、旗子、書是另一個零件，3MF 可指定另一色線材。',
       visibleIf: (v) => !!POSES[v.pose as string]?.prop,
     }),
   },
@@ -499,6 +564,16 @@ export default defineTemplate({
       const cloth: Manifold[] = [];
       for (let k = 0; k < n; k++) cloth.push(Manifold.hull([slab(k), slab(k + 1)]));
       prop = Manifold.union([pole, ...cloth]);
+    } else if (pose.prop === 'book') {
+      // Open book held up in both hands: two pages in a shallow V around a
+      // vertical spine, tilted back toward the face.
+      const t = Math.max(1, 0.02 * s);
+      const pw = 0.11 * s, ph = 0.15 * s;
+      const page = Manifold.cube([pw + t / 2, t, ph]).translate([-t / 2, -t / 2, 0]).rotate([0, 0, 18]);
+      prop = page
+        .add(page.mirror([1, 0, 0]))
+        .rotate([20, 0, 0]) // top leans away from the reader
+        .translate(mm([0, -0.19, 0.26], s));
     }
     if (prop) body = body.subtract(prop);
 
