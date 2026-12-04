@@ -606,10 +606,14 @@ export default defineTemplate({
       // the knees (clear of the hanging shins) to the back.
       const seatZ = (pelvis[2] - P.pelvisR) * s;
       const fromY = Math.max(knees[0][1], knees[1][1]) * s + lr * s * 1.2;
-      const shave = Manifold.cube([box.max[0] - box.min[0] + 2, box.max[1] - fromY + 1, cut + 1]).translate([
+      // Everything under the seat plane behind the knees goes, not just a thin
+      // slice: thick limbs put the hands below it, and a slice would cut the
+      // wrists and leave the hands floating.
+      const below = seatZ + cut - box.min[2] + 1;
+      const shave = Manifold.cube([box.max[0] - box.min[0] + 2, box.max[1] - fromY + 1, below]).translate([
         box.min[0] - 1,
         fromY,
-        seatZ - 1,
+        box.min[2] - 1,
       ]);
       body = body.subtract(shave);
     } else if (pose.contact === 'grip') {

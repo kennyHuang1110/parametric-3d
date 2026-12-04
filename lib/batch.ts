@@ -39,7 +39,7 @@ export function parseBatch(
       cols.push(null);
       return;
     }
-    const key = h in schema ? h : Object.keys(schema).find((k) => schema[k].label === h);
+    const key = Object.hasOwn(schema, h) ? h : Object.keys(schema).find((k) => schema[k].label === h);
     if (key) cols.push(key);
     else {
       cols.push(null);
@@ -71,10 +71,11 @@ export function parseBatch(
       }
     });
 
-    let name = safeFileName((nameCol >= 0 ? cells[nameCol] ?? '' : '').trim() || fallbackName(r + 1));
-    const n = (used.get(name) ?? 0) + 1;
-    used.set(name, n);
-    if (n > 1) name = `${name}-${n}`;
+    // Unique, case-insensitively (Windows): "a, a, a-2" → a, a-2, a-2-2.
+    const stem = safeFileName((nameCol >= 0 ? cells[nameCol] ?? '' : '').trim() || fallbackName(r + 1));
+    let name = stem;
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${stem}-${n}`;
+    used.set(name.toLowerCase(), 1);
     return { line: r + 2, name, values, warnings, errors };
   });
   return { rows };

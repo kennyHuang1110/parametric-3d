@@ -39,7 +39,13 @@ const store = {
     try {
       localStorage.setItem(key, JSON.stringify(value));
     } catch {
-      /* storage unavailable: fine, it's only a convenience */
+      // Unavailable or over quota (a big image param). Drop the old entry so a
+      // reload doesn't silently restore values from before this change.
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        /* storage unavailable: fine, it's only a convenience */
+      }
     }
   },
 };
@@ -207,7 +213,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   const exportStl = (only?: MeshPart) => {
     if (!parts.length) return;
     const list = only ? [only] : parts;
-    downloadBlob(toBinaryStl(list), only ? `${baseName}-${only.name}.stl` : `${baseName}.stl`);
+    downloadBlob(toBinaryStl(list), only ? `${baseName}-${safeFileName(only.name)}.stl` : `${baseName}.stl`);
   };
   const export3mf = () => {
     if (!parts.length) return;
@@ -255,7 +261,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
         <ParamPanel schema={template.params} values={values} onChange={onChange} />
         <PrintPanel
           parts={parts}
-          analysis={analysis}
+          analysis={analysis?.buildId === buildId ? analysis : null}
           settings={print}
           onSettingsChange={onPrintChange}
           overBed={overBed}

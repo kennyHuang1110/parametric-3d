@@ -5,6 +5,7 @@ import { strToU8, zipSync } from 'fflate';
 import type { Template, Values } from '@/lib/template';
 import type { PresetInfo } from '@/lib/presets-client';
 import { buildOnce } from '@/lib/geometry-client';
+import { objectSizes } from '@/lib/geometry-types';
 import { parseBatch, batchTemplate } from '@/lib/batch';
 import { toCsv } from '@/lib/csv';
 import { estimate, type PrintSettings } from '@/lib/estimate';
@@ -82,7 +83,12 @@ export default function BatchDialog({ template, base, presets, bed, printerName,
         push({ line: row.line, name: row.name, status: 'error', message: row.errors.join('；') });
         continue;
       }
-      const r = await buildOnce(template.id, row.values);
+      let r: Awaited<ReturnType<typeof buildOnce>>;
+      try {
+        r = await buildOnce(template.id, row.values);
+      } catch (e) {
+        r = { ok: false, error: e instanceof Error ? e.message : String(e) };
+      }
       if (!r.ok) {
         push({ line: row.line, name: row.name, status: 'error', message: r.error });
         continue;
@@ -91,7 +97,10 @@ export default function BatchDialog({ template, base, presets, bed, printerName,
       files[`${row.name}.${format}`] = new Uint8Array(await blob.arrayBuffer());
 
       const warnings = [...row.warnings];
-      if (r.stats.size.some((s, a) => s > bed[a] + 1e-6)) warnings.push(`超出 ${printerName} 的成型範圍`);
+      // Per object, like the editor: split pieces are placed on the bed separately.
+      const sizes = objectSizes(r.parts);
+      const over = [...sizes].filter(([, s]) => s.some((v, a) => v > bed[a] + 1e-6)).map(([n]) => n);
+      if (over.length) warnings.push(`${sizes.size > 1 ? over.join('、') + ' ' : ''}超出 ${printerName} 的成型範圍`);
       const grams = r.parts.reduce((n, p) => n + estimate(p.volume, p.area, print).grams, 0);
       push(
         {

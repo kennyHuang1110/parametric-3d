@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isImageValue, type ImageParam, type NumberParam, type ParamDef, type ParamSchema, type ParamValue, type Values } from '@/lib/template';
 
 interface ParamPanelProps {
@@ -232,10 +232,17 @@ function NumberField({
   onChange: (v: number) => void;
 }) {
   const step = def.step ?? (def.type === 'integer' ? 1 : 0.1);
-  const commit = (raw: string) => {
-    const n = Number(raw);
-    if (raw.trim() === '' || !Number.isFinite(n)) return;
-    onChange(Math.min(def.max, Math.max(def.min, def.type === 'integer' ? Math.round(n) : n)));
+  // Typing goes into a draft and is clamped only on blur / Enter; clamping on
+  // every keystroke made values like 120 (min 10) impossible to type.
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const commit = () => {
+    const n = Number(draft);
+    if (draft.trim() !== '' && Number.isFinite(n)) {
+      onChange(Math.min(def.max, Math.max(def.min, def.type === 'integer' ? Math.round(n) : n)));
+    }
+    // If clamping lands on the current value, value doesn't change; reset here.
+    setDraft(String(value));
   };
 
   return (
@@ -249,8 +256,10 @@ function NumberField({
             min={def.min}
             max={def.max}
             step={step}
-            value={value}
-            onChange={(e) => commit(e.target.value)}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => e.key === 'Enter' && commit()}
           />
           {def.unit && <span className="unit">{def.unit}</span>}
         </span>
@@ -262,7 +271,7 @@ function NumberField({
         max={def.max}
         step={step}
         value={value}
-        onChange={(e) => commit(e.target.value)}
+        onChange={(e) => onChange(Number(e.target.value))}
       />
       {def.help && <small className="help">{def.help}</small>}
     </div>
