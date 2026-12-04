@@ -27,6 +27,13 @@ npm run dev      # http://localhost:3000
 - `/t/<id>?preset=<名稱>` 會直接開啟該 preset；模板庫卡片下方也有 preset 連結
 - 模板第一次開啟時會自動擷取縮圖；想換角度就調好視角，按「設為模板縮圖」
 
+## 用圖片建模
+
+- **浮雕燈片**：上傳照片，越暗越厚，背光就看得到照片。可加外框、捲成弧形（弧形會直立列印）
+- **圖片輪廓擠出**：上傳 Logo、剪影或線稿（深色或不透明的部分是實體），做成鑰匙圈（兩色）、立體圖形或餅乾模
+- 圖片上傳後會轉灰階、長邊縮到 600 px，存成參數值，所以 preset 也會一起存圖片。也可以直接拖曳圖片到預覽框
+- 沒上傳時使用內建範例圖；批次匯出的 CSV 不能設定圖片，會沿用編輯器目前的圖片
+
 ## 列印檢查與批次匯出
 
 - 側欄「列印檢查」會標出懸空（預設超過 45°）和薄壁（預設低於 0.8 mm），勾選後在預覽上用橘色／紅色標示
@@ -43,10 +50,11 @@ npm run dev      # http://localhost:3000
 - `v`：參數值
 - `M`：manifold-3d（`M.Manifold`、`M.CrossSection`）
 - `text(str, { size, spacing?, align? })`：回傳文字輪廓的 `CrossSection`（單位 mm，垂直置中），`.extrude(h)` 就是立體字。模板要宣告 `fonts: ['noto-sans-tc-bold']`，可參考 `templates/name-tag`。
+- `images`：已上傳的 `p.image` 參數解碼後的灰階圖（`{ width, height, gray, alpha }`）。搭配 `lib/image.ts` 的 `inkField`、`sampleField`（取樣）、`traceContours`（描輪廓），可參考 `templates/lithophane` 與 `templates/image-outline`。
 
 回傳 `{ parts: [{ name, color, object?, solid }] }`。`object` 相同的零件在 3MF 中會合成一個多零件物件（例如底板與文字），方便在切片軟體分別指定線材；沒填就是各自獨立的物件。
 
-參數型別：`p.number`、`p.integer`、`p.boolean`、`p.select`、`p.text`、`p.color`。
+參數型別：`p.number`、`p.integer`、`p.boolean`、`p.select`、`p.text`、`p.color`、`p.image`。
 
 注意事項：
 
@@ -62,6 +70,7 @@ components/          Editor、ParamPanel、Viewer（Three.js）
 lib/template.ts      模板與參數型別
 lib/geometry.worker.ts  在 Web Worker 執行模板、產生 mesh
 lib/text.ts          字型輪廓 → CrossSection
+lib/image.ts         灰階圖取樣、marching squares 描輪廓、範例圖
 lib/export/          STL、3MF（多色）匯出
 templates/           參數化模板
 config/printers.json 印表機成型尺寸

@@ -179,3 +179,12 @@ button.link.danger { color: var(--error); }
 .batch-results .batch-line { color: var(--muted); min-width: 52px; }
 .batch-results li.error { color: #ffd0d0; }
 .batch-results li.warn { color: #ffe7b8; }
+
+/* ---------- Image params ---------- */
+.image-drop { margin-top: 4px; aspect-ratio: 4 / 3; border: 1px dashed var(--line); border-radius: 8px; display: grid; place-items: center; overflow: hidden;
+  background: repeating-conic-gradient(#2a2e36 0 25%, #23262d 0 50%) 0 0 / 16px 16px; }
+.image-drop.over { border-color: var(--accent); }
+.image-drop img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.image-drop span { color: var(--muted); font-size: 12px; background: var(--panel); padding: 2px 8px; border-radius: 4px; }
+.image-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.error-text { color: var(--error); }

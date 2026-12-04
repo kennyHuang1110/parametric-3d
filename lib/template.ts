@@ -1,4 +1,5 @@
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
+import type { GrayImage } from './image';
 
 /* ---------- Parameter definitions ---------- */
 
@@ -44,7 +45,15 @@ export interface ColorParam extends ParamBase {
   default: string;
 }
 
-export type ParamDef = NumberParam | BooleanParam | SelectParam | TextParam | ColorParam;
+export interface ImageParam extends ParamBase {
+  type: 'image';
+  /** Always '' (no image): templates fall back to a built-in sample. */
+  default: '';
+  /** Longest side in pixels after upload (default 600). */
+  maxSize?: number;
+}
+
+export type ParamDef = NumberParam | BooleanParam | SelectParam | TextParam | ColorParam | ImageParam;
 export type ParamValue = number | boolean | string;
 export type ParamSchema = Record<string, ParamDef>;
 
@@ -60,6 +69,7 @@ export const p = {
   select: (d: Omit<SelectParam, 'type'>): SelectParam => ({ type: 'select', ...d }),
   text: (d: Omit<TextParam, 'type'>): TextParam => ({ type: 'text', ...d }),
   color: (d: Omit<ColorParam, 'type'>): ColorParam => ({ type: 'color', ...d }),
+  image: (d: Omit<ImageParam, 'type' | 'default'>): ImageParam => ({ type: 'image', default: '', ...d }),
 };
 
 /* ---------- Template definition ---------- */
@@ -98,6 +108,8 @@ export interface BuildContext<S extends ParamSchema> {
    * The template must list the font in `fonts`.
    */
   text: (str: string, opts: TextOptions) => CrossSection;
+  /** Decoded image params by key (only those with an uploaded image). */
+  images: Record<string, GrayImage>;
 }
 
 export interface Template<S extends ParamSchema = ParamSchema> {
@@ -155,9 +167,18 @@ export function normalizeValues(schema: ParamSchema, input: Partial<Values>): Va
       case 'color':
         out[key] = typeof raw === 'string' && /^#[0-9a-f]{6}$/i.test(raw) ? raw : def.default;
         break;
+      case 'image':
+        out[key] = typeof raw === 'string' && isImageValue(raw) ? raw : def.default;
+        break;
     }
   }
   return out;
 }
 
 export type { CrossSection, Manifold };
+
+/** Image params hold a PNG data URL (see components/ParamPanel). */
+export const MAX_IMAGE_VALUE = 4 * 1024 * 1024;
+export function isImageValue(s: string) {
+  return s.startsWith('data:image/png;base64,') && s.length <= MAX_IMAGE_VALUE;
+}

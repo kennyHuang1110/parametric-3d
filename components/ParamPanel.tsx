@@ -1,6 +1,7 @@
 'use client';
 
-import type { NumberParam, ParamDef, ParamSchema, ParamValue, Values } from '@/lib/template';
+import { useRef, useState } from 'react';
+import { isImageValue, type ImageParam, type NumberParam, type ParamDef, type ParamSchema, type ParamValue, type Values } from '@/lib/template';
 
 interface ParamPanelProps {
   schema: ParamSchema;
@@ -103,7 +104,120 @@ function Field({
     );
   }
 
+  if (def.type === 'image') {
+    return <ImageField inputId={inputId} def={def} value={String(value)} onChange={onChange} />;
+  }
+
   return <NumberField inputId={inputId} def={def} value={Number(value)} onChange={onChange} />;
+}
+
+/**
+ * Downscale to maxSize and convert to grayscale PNG (alpha kept), so the value
+ * stays small enough for presets and localStorage. SVG works via <img>.
+ */
+async function imageFileToValue(file: File, maxSize: number): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const w0 = img.naturalWidth || 512, h0 = img.naturalHeight || 512;
+    const s = Math.min(1, maxSize / Math.max(w0, h0));
+    const w = Math.max(1, Math.round(w0 * s)), h = Math.max(1, Math.round(h0 * s));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(img, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h);
+    const d = data.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const g = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+      d[i] = d[i + 1] = d[i + 2] = g;
+    }
+    ctx.putImageData(data, 0, 0);
+    const out = canvas.toDataURL('image/png');
+    if (!isImageValue(out)) throw new Error('圖片轉換後太大');
+    return out;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function ImageField({
+  inputId,
+  def,
+  value,
+  onChange,
+}: {
+  inputId: string;
+  def: ImageParam;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [over, setOver] = useState(false);
+
+  const load = async (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    if (!file.type.startsWith('image/')) return setError('請選擇圖片檔（PNG、JPG、SVG…）');
+    try {
+      onChange(await imageFileToValue(file, def.maxSize ?? 600));
+    } catch (e) {
+      setError(e instanceof Error && e.message ? e.message : '無法讀取這張圖片');
+    }
+  };
+
+  return (
+    <div className="field">
+      <label htmlFor={inputId}>{def.label}</label>
+      <div
+        className={`image-drop${over ? ' over' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setOver(false);
+          void load(e.dataTransfer.files[0]);
+        }}
+      >
+        {value ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={value} alt="" />
+        ) : (
+          <span>尚未上傳，使用範例圖</span>
+        )}
+      </div>
+      <div className="image-actions">
+        <button type="button" className="secondary" onClick={() => fileRef.current?.click()}>
+          {value ? '換一張…' : '選擇圖片…'}
+        </button>
+        {value && (
+          <button type="button" className="link danger" onClick={() => onChange('')}>
+            移除
+          </button>
+        )}
+        <input
+          ref={fileRef}
+          id={inputId}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(e) => {
+            void load(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
+      </div>
+      {error && <small className="help error-text">{error}</small>}
+      {def.help && <small className="help">{def.help}</small>}
+    </div>
+  );
 }
 
 function NumberField({

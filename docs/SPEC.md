@@ -61,13 +61,24 @@
 | OpenSCAD WASM | 可直接用現有 .scad | 每次整體重算、慢 | 第 3 階段：匯入 |
 | OCCT（CadQuery） | B-rep、圓角、STEP | 檔案大、需要後端 | 第 3 階段：STEP |
 
-- 參數型別：`number`、`integer`、`boolean`、`select`、`text`、`color`；可加 `group`（面板分組）、`visibleIf`（依其他參數決定是否顯示）、`help`
+- 參數型別：`number`、`integer`、`boolean`、`select`、`text`、`color`、`image`；可加 `group`（面板分組）、`visibleIf`（依其他參數決定是否顯示）、`help`
 - `build` 必須是純函式：同樣的參數一定產生同樣的幾何
 - `parts` 是多色列印的單位，匯出 3MF 時每個 part 是一個物件
 - `validate` 失敗時保留上一個有效的預覽，只在畫面上顯示錯誤
 - Worker 會攔截所有 Manifold/CrossSection 物件，生成結束後統一釋放 WASM 記憶體
 - 文字：opentype.js 取字型輪廓，曲線以 0.02 mm 誤差展開成多邊形，用 NonZero 規則轉成 `CrossSection`（筆畫重疊會合併、口字的洞會保留）。內建 Noto Sans TC 粗體（約 5.8 MB），只有宣告 `fonts` 的模板才會載入
 - 3MF：每個 part 一個 mesh 物件，顏色寫在 `basematerials`；`object` 相同的 part 用 `<components>` 組成一個物件
+
+## 圖片模板
+
+上傳圖片在瀏覽器內轉成模型，不經過伺服器或外部服務。
+
+- `image` 參數：上傳時縮到長邊 600 px、轉成灰階 PNG（保留透明度），以 data URL 當參數值（上限 4 MB），所以 preset、localStorage、匯出檔名都照常運作。批次 CSV 不能設定圖片
+- Worker 生成前用 `createImageBitmap` + `OffscreenCanvas` 解碼成亮度陣列（快取最近 4 張），以 `images` 傳給模板
+- 「墨量」= (1 − 亮度) × 不透明度：黑白線稿和透明背景 PNG 用同一套規則
+- 浮雕燈片：以取樣間距（預設 0.4 mm）建高度圖網格，厚度在最薄與最厚之間線性對應墨量；直接組成 mesh（頂面網格、側牆、底面扇形）再 `Manifold.ofMesh`。彎曲時用 `warpBatch` 捲成圓弧並直立
+- 圖片輪廓：marching squares 描出等值線（線性內插、鞍點以格子中心判斷、濾掉小於 4 px² 的雜點），用 EvenOdd 規則轉成 `CrossSection` 後 `simplify`。鑰匙圈的吊環接在輪廓最高點上方
+- 不做：AI 照片轉 3D（需要外部服務或 GPU，產出通常也要修過才能印）
 
 ## 資料模型
 
@@ -152,6 +163,7 @@ Preset 名稱就是檔名：最多 60 字，不能有 `\ / : * ? " < > | %`，�
 | 4 | 文字擠出（含中文）、多 part、3MF 多色匯出；名牌模板 | 程式完成，待切片軟體與實際列印驗證 |
 | 5 | Preset 存取、模板庫縮圖 | 完成 |
 | 6 | 第 2 階段：可列印性檢查、材料估算、批次匯出 | 完成 |
+| 7 | 圖片模板：浮雕燈片、圖片輪廓擠出（鑰匙圈、立體圖形、餅乾模） | 完成，待實際列印 |
 
 ## 風險
 

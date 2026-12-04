@@ -46,6 +46,10 @@ export function parseBatch(
       if (h) unknown.push(h);
     }
   });
+  const imageCols = cols.filter((k): k is string => !!k && schema[k].type === 'image');
+  if (imageCols.length) {
+    return { rows: [], error: `圖片參數不能用 CSV 設定：${imageCols.join('、')}（會沿用編輯器目前的圖片）` };
+  }
   if (unknown.length) {
     return { rows: [], error: `不認得的欄位：${unknown.join('、')}（可用：${Object.keys(schema).join(', ')}）` };
   }
@@ -107,11 +111,14 @@ function parseCell(def: ParamDef, raw: string): { value: Values[string]; warning
       const m = /^#?([0-9a-f]{6})$/i.exec(raw);
       return m ? { value: `#${m[1].toLowerCase()}` } : { error: `「${raw}」不是 #rrggbb 顏色` };
     }
+    case 'image':
+      return { error: '圖片參數不能用 CSV 設定' };
   }
 }
 
 /** Template CSV: header of keys plus one row per given variant. */
 export function batchTemplate(schema: ParamSchema, variants: { name: string; values: Values }[]) {
-  const keys = Object.keys(schema);
+  // Images stay as in the editor; a data URL in a spreadsheet cell helps no one.
+  const keys = Object.keys(schema).filter((k) => schema[k].type !== 'image');
   return toCsv([['name', ...keys], ...variants.map((v) => [v.name, ...keys.map((k) => v.values[k] ?? '')])]);
 }

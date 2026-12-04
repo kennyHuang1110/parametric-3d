@@ -6,6 +6,7 @@ import { getTemplate } from '@/templates';
 import { DEFAULT_FONT, FONTS } from './fonts';
 import { textToCrossSection } from './text';
 import { normalizeValues, type TextOptions, type Values } from './template';
+import type { GrayImage } from './image';
 import { analyzeParts, type CheckOptions, type MeshLike } from './analysis';
 import type { AnalysisResult, BuildResult, GeometryApi, MeshPart } from './geometry-types';
 
@@ -105,6 +106,38 @@ function loadFont(id: string) {
   return f;
 }
 
+/* ---------- Images ---------- */
+
+// Keyed by the data URL itself; a few recent images are enough while editing.
+const images = new Map<string, Promise<GrayImage>>();
+
+function decodeImage(dataUrl: string) {
+  let p = images.get(dataUrl);
+  if (!p) {
+    p = (async () => {
+      const bmp = await createImageBitmap(await (await fetch(dataUrl)).blob());
+      const { width, height } = bmp; // read before close(), which zeroes them
+      const canvas = new OffscreenCanvas(width, height);
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(bmp, 0, 0);
+      bmp.close();
+      const { data } = ctx.getImageData(0, 0, width, height);
+      const n = width * height;
+      const gray = new Float32Array(n);
+      const alpha = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        gray[i] = (0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]) / 255;
+        alpha[i] = data[i * 4 + 3] / 255;
+      }
+      return { width, height, gray, alpha };
+    })();
+    p.catch(() => images.delete(dataUrl));
+    images.set(dataUrl, p);
+    while (images.size > 4) images.delete(images.keys().next().value!);
+  }
+  return p;
+}
+
 /* ---------- Build ---------- */
 
 let nextBuildId = 1;
@@ -132,6 +165,15 @@ async function build(templateId: string, input: Values, opts?: { cache?: boolean
   };
   const v = normalizeValues(template.params, input);
 
+  const decoded: Record<string, GrayImage> = {};
+  try {
+    for (const [key, def] of Object.entries(template.params)) {
+      if (def.type === 'image' && v[key]) decoded[key] = await decodeImage(v[key] as string);
+    }
+  } catch {
+    return { ok: false, error: '圖片無法解碼' };
+  }
+
   const verdict = template.validate?.(v as never) ?? true;
   if (verdict !== true) return { ok: false, error: verdict };
 
@@ -143,7 +185,7 @@ async function build(templateId: string, input: Values, opts?: { cache?: boolean
 
   const created = track(() => {
     try {
-      const out = template.build({ v: v as never, M, text });
+      const out = template.build({ v: v as never, M, text, images: decoded });
       for (const part of out.parts) {
         const status = part.solid.status();
         if (status !== 'NoError') throw new Error(`${part.name} 幾何錯誤：${status}`);
