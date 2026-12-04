@@ -34,7 +34,7 @@ interface Pose {
    */
   contact: 'feet' | 'floor' | 'seat' | 'grip' | 'none';
   /** Prop printed as a second part (own color in 3MF). */
-  prop?: 'rope' | 'magnifier';
+  prop?: 'rope' | 'magnifier' | 'umbrella' | 'flag';
 }
 
 const POSES: Record<string, Pose> = {
@@ -244,7 +244,33 @@ const POSES: Record<string, Pose> = {
     legR: { upper: [90, 4], lower: [90, 2] },
     contact: 'feet',
   },
+  umbrella: {
+    label: '撐傘',
+    pelvis: [0, 0, 0.43],
+    torso: [0, 180],
+    head: [180, 172],
+    armL: { upper: [-90, 12], lower: [-80, 10] },
+    armR: { target: [0.1, -0.13, 0.6], pole: [1, 0.3, -0.5] },
+    legL: { upper: [-90, 6], lower: [-90, 3] },
+    legR: { upper: [90, 6], lower: [90, 3] },
+    contact: 'feet',
+    prop: 'umbrella',
+  },
+  flag: {
+    label: '拿旗子',
+    pelvis: [0, 0, 0.43],
+    torso: [0, 180],
+    head: [20, 172],
+    armL: { target: [-0.1, 0.005, 0.47], pole: [-1, 0.2, 0] },
+    armR: { target: [0.17, -0.05, 0.93], pole: [1, 0, -0.3] },
+    legL: { upper: [-90, 8], lower: [-90, 3] },
+    legR: { upper: [90, 8], lower: [90, 3] },
+    contact: 'feet',
+    prop: 'flag',
+  },
 };
+
+const PROP_NAMES = { rope: '繩子', magnifier: '放大鏡', umbrella: '雨傘', flag: '旗子' } as const;
 
 // Proportions (figure units): chibi-ish, big head.
 const P = {
@@ -264,7 +290,7 @@ const P = {
 export default defineTemplate({
   id: 'hide-figure',
   name: '躲貓貓小人',
-  description: '藏在家裡角落的小人：大頭、圓滑四肢，多種姿勢（含繩子、放大鏡道具）；接觸面自動削平方便點膠。',
+  description: '藏在家裡角落的小人：大頭、圓滑四肢，多種姿勢（含繩子、放大鏡、雨傘、旗子道具）；接觸面自動削平方便點膠。',
   params: {
     pose: p.select({
       label: '姿勢',
@@ -282,7 +308,7 @@ export default defineTemplate({
     color: p.color({ label: '顏色', default: '#f4f4f2', group: '顏色' }),
     propColor: p.color({
       label: '道具顏色', default: '#a0714f', group: '顏色',
-      help: '繩子、放大鏡是另一個零件，3MF 可指定另一色線材。',
+      help: '繩子、放大鏡、雨傘、旗子是另一個零件，3MF 可指定另一色線材。',
       visibleIf: (v) => !!POSES[v.pose as string]?.prop,
     }),
   },
@@ -422,6 +448,57 @@ export default defineTemplate({
       const b = mm(add(handleEnd, [0.01, 0.005, -0.03]), s);
       const handle = Manifold.hull([Manifold.sphere(hr2, 20).translate(a), Manifold.sphere(hr2, 20).translate(b)]);
       prop = ring.add(handle);
+    } else if (pose.prop === 'umbrella') {
+      // Shaft through the right hand, dome canopy clear of the head, J handle.
+      const hand = hands[1];
+      const r = Math.max(0.8, 0.018 * s); // mm
+      const t = Math.max(1, 0.025 * s); // canopy shell, mm
+      const apexZ = head[2] + hr + 0.17;
+      const a = 0.32, depth = 0.12; // canopy radius and height (figure units)
+      const Rs = (a * a + depth * depth) / (2 * depth);
+      const centre: V3 = [hand[0], hand[1], apexZ - Rs];
+      const canopy = Manifold.sphere(Rs * s, 96)
+        .subtract(Manifold.sphere(Rs * s - t, 96))
+        .translate(mm(centre, s))
+        .trimByPlane([0, 0, 1], (apexZ - depth) * s)
+        // Rounded bead on the rim instead of a knife edge.
+        .add(
+          M.CrossSection.circle(t * 0.75, 16)
+            .translate([a * s - t * 0.4, 0])
+            .revolve(96)
+            .translate(mm([hand[0], hand[1], apexZ - depth], s)),
+        );
+      const bottom = hand[2] - 0.08;
+      const rod = (p: V3, q: V3) => Manifold.hull([Manifold.sphere(r, 16).translate(p), Manifold.sphere(r, 16).translate(q)]);
+      const pieces2 = [canopy, rod(mm([hand[0], hand[1], bottom], s), mm([hand[0], hand[1], apexZ + 0.015], s))];
+      // J hook: half circle curling out to +X under the shaft.
+      const hookR = 0.035, hc: V3 = [hand[0] + hookR, hand[1], bottom];
+      const pts: V3[] = [];
+      for (let k = 0; k <= 8; k++) {
+        const ang = Math.PI + (Math.PI * k) / 8;
+        pts.push(mm(add(hc, [hookR * Math.cos(ang), 0, hookR * Math.sin(ang)]), s));
+      }
+      for (let k = 0; k + 1 < pts.length; k++) pieces2.push(rod(pts[k], pts[k + 1]));
+      prop = Manifold.union(pieces2);
+    } else if (pose.prop === 'flag') {
+      // Pole through the raised right hand, waving cloth at the top.
+      const hand = hands[1];
+      const r = Math.max(0.8, 0.016 * s);
+      const t = Math.max(1, 0.02 * s);
+      const top = hand[2] + 0.36;
+      const pole = Manifold.hull([
+        Manifold.sphere(r, 16).translate(mm([hand[0], hand[1], hand[2] - 0.22], s)),
+        Manifold.sphere(r * 1.6, 16).translate(mm([hand[0], hand[1], top + 0.02], s)),
+      ]);
+      const w = 0.26, h = 0.17, n = 12;
+      const slab = (k: number) => {
+        const u = k / n;
+        const y = 0.025 * Math.sin(u * 2 * Math.PI) * u; // wave grows toward the free edge
+        return Manifold.cube([0.001 * s, t, h * s], true).translate(mm([hand[0] + u * w, hand[1] + y, top - h / 2 - 0.01], s));
+      };
+      const cloth: Manifold[] = [];
+      for (let k = 0; k < n; k++) cloth.push(Manifold.hull([slab(k), slab(k + 1)]));
+      prop = Manifold.union([pole, ...cloth]);
     }
     if (prop) body = body.subtract(prop);
 
@@ -430,7 +507,7 @@ export default defineTemplate({
       prop = prop?.mirror([1, 0, 0]) ?? null;
     }
     const parts = [{ name: '小人', color: v.color, object: '躲貓貓小人', solid: body }];
-    if (prop) parts.push({ name: pose.prop === 'rope' ? '繩子' : '放大鏡', color: v.propColor, object: '躲貓貓小人', solid: prop });
+    if (prop) parts.push({ name: PROP_NAMES[pose.prop!], color: v.propColor, object: '躲貓貓小人', solid: prop });
     return { parts };
   },
 });
