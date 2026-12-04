@@ -172,7 +172,9 @@ const CONTACT = 0.05;
 
 export function analyzeParts(parts: MeshLike[], opts: CheckOptions): PartAnalysis[] {
   const bvhs = parts.map(buildBvh);
-  const sinLimit = Math.sin((opts.overhangDeg * Math.PI) / 180);
+  // 0.1° of slack: faces designed at exactly the limit (45° teardrop roofs,
+  // countersinks) pass even when float32 rounding tips them over.
+  const sinLimit = Math.sin(((opts.overhangDeg + 0.1) * Math.PI) / 180);
 
   return parts.map(({ positions: P, indices: I }, pi) => {
     const overhang: number[] = [];
