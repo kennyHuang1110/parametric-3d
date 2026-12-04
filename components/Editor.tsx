@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { getTemplate } from '@/templates';
 import { defaultValues, normalizeValues, type ParamValue, type Values } from '@/lib/template';
 import { analyzeBuild, createBuilder } from '@/lib/geometry-client';
-import type { AnalysisResult, BuildStats, MeshPart } from '@/lib/geometry-types';
+import { objectSizes, type AnalysisResult, type BuildStats, type MeshPart } from '@/lib/geometry-types';
 import { normalizePrint, type PrintSettings } from '@/lib/estimate';
 import { hashValues, safeFileName } from '@/lib/names';
 import { downloadBlob, toBinaryStl } from '@/lib/export/stl';
@@ -194,8 +194,11 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   }, []);
 
   const printer = PRINTERS.find((p) => p.id === printerId) ?? PRINTERS[0];
-  const overBed =
-    !!stats && stats.size.some((s, i) => s > printer.bed[i] + 1e-6);
+  // Each object is placed on the bed on its own (split baseplates, multiple
+  // pieces), so the bed check is per object, not for the whole layout.
+  const sizes = useMemo(() => objectSizes(parts), [parts]);
+  const oversized = [...sizes].filter(([, s]) => s.some((v, i) => v > printer.bed[i] + 1e-6)).map(([n]) => n);
+  const overBed = oversized.length > 0;
 
   const activePreset = presets.find((p) => p.name === presetName);
   const presetClean =
@@ -312,7 +315,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
         )}
         {!error && overBed && (
           <div className="banner banner-warn" role="status">
-            超出 {printer.name} 的成型範圍
+            {sizes.size > 1 ? `${oversized.join('、')} ` : ''}超出 {printer.name} 的成型範圍
           </div>
         )}
 

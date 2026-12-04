@@ -44,3 +44,23 @@ export interface GeometryApi {
   /** Printability checks on the last cached build; null if a newer build replaced it. */
   analyze(buildId: number, opts: CheckOptions): Promise<AnalysisResult | null>;
 }
+
+/** Bounding-box size of each printable object (parts grouped by `object`). */
+export function objectSizes(parts: MeshPart[]): Map<string, [number, number, number]> {
+  const boxes = new Map<string, { min: number[]; max: number[] }>();
+  for (const part of parts) {
+    let b = boxes.get(part.object);
+    if (!b) boxes.set(part.object, (b = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }));
+    const p = part.positions;
+    for (let i = 0; i < p.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        const x = p[i + k];
+        if (x < b.min[k]) b.min[k] = x;
+        if (x > b.max[k]) b.max[k] = x;
+      }
+    }
+  }
+  const out = new Map<string, [number, number, number]>();
+  for (const [name, b] of boxes) out.set(name, [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]]);
+  return out;
+}
