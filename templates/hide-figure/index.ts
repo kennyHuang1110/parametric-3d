@@ -24,8 +24,11 @@ interface Pose {
   armR: Limb; // +X side
   legL: Limb;
   legR: Limb;
-  /** Which surface to flatten for gluing. */
-  contact: 'feet' | 'seat' | 'grip';
+  /**
+   * Which surface to flatten for gluing: 'feet' levels both feet then flattens
+   * the soles; 'floor' just flattens whatever is lowest (butt, belly, hands).
+   */
+  contact: 'feet' | 'floor' | 'seat' | 'grip';
 }
 
 const POSES: Record<string, Pose> = {
@@ -81,6 +84,48 @@ const POSES: Record<string, Pose> = {
     legR: { upper: [180, 24], lower: [180, 34] },
     contact: 'feet',
   },
+  crouch: {
+    label: '抱頭蹲下',
+    pelvis: [0, 0, 0.24],
+    torso: [0, 155],
+    head: [0, 160],
+    armL: { upper: [-80, 150], lower: [60, 120] },
+    armR: { upper: [80, 150], lower: [-60, 120] },
+    legL: { upper: [-15, 100], lower: [180, 18] },
+    legR: { upper: [15, 100], lower: [180, 18] },
+    contact: 'feet',
+  },
+  hug: {
+    label: '抱膝坐',
+    pelvis: [0, 0, 0.075],
+    torso: [180, 165],
+    armL: { upper: [-25, 60], lower: [70, 95] },
+    armR: { upper: [25, 60], lower: [-70, 95] },
+    legL: { upper: [-10, 150], lower: [0, 30] },
+    legR: { upper: [10, 150], lower: [0, 30] },
+    contact: 'floor',
+  },
+  lie: {
+    label: '趴著托腮',
+    pelvis: [0, 0, 0.075],
+    torso: [0, 100],
+    head: [0, 155],
+    armL: { upper: [-20, 40], lower: [10, 150] },
+    armR: { upper: [20, 40], lower: [-10, 150] },
+    legL: { upper: [180, 92], lower: [175, 140] },
+    legR: { upper: [180, 92], lower: [185, 120] },
+    contact: 'floor',
+  },
+  handstand: {
+    label: '倒立',
+    pelvis: [0, 0, 0.6],
+    torso: [0, 0],
+    armL: { upper: [-90, 30], lower: [-80, 2] },
+    armR: { upper: [90, 30], lower: [80, 2] },
+    legL: { upper: [-90, 172], lower: [-90, 178] },
+    legR: { upper: [90, 160], lower: [0, 115] },
+    contact: 'floor',
+  },
 };
 
 // Proportions (figure units): chibi-ish, big head.
@@ -131,7 +176,10 @@ export default defineTemplate({
 
     // Torso, head.
     const up = dir(pose.torso);
-    const side = normalize(cross(up, [0, -1, 0])); // +X when standing straight
+    // Shoulder/hip axis. Keep it pointing to +X: upside down (handstand) the
+    // cross product flips, which would hang the left arm on the right shoulder.
+    let side = normalize(cross(up, [0, -1, 0]));
+    if (side[0] < 0) side = scale(side, -1);
     const pelvis = pose.pelvis;
     const chest = add(pelvis, scale(up, P.torsoLen));
     pieces.push(Manifold.hull([sphere(pelvis, P.pelvisR), sphere(chest, P.chest)]));
@@ -186,7 +234,7 @@ export default defineTemplate({
     // Flatten the contact surface for glue.
     const box = body.boundingBox();
     const cut = lr * 0.35 * s;
-    if (pose.contact === 'feet') {
+    if (pose.contact === 'feet' || pose.contact === 'floor') {
       body = body.trimByPlane([0, 0, 1], box.min[2] + cut);
     } else if (pose.contact === 'seat') {
       // Seat = bottom of the pelvis. Shave a thin slice flat from just behind
