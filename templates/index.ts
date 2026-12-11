@@ -11,9 +11,10 @@ import cableClip from './cable-clip';
 import hideFigure from './hide-figure';
 import figureGiftBox from './figure-gift-box';
 import mazeBox from './maze-box';
+import cubePuzzle from './cube-puzzle';
 
 /** Register new templates here. Order = order in the library. */
-export const templates: Template[] = [storageBox, gridfinityBin, gridfinityBaseplate, penHolder, nameTag, wallHook, cableClip, hideFigure, figureGiftBox, mazeBox, lithophane, imageOutline] as unknown as Template[];
+export const templates: Template[] = [storageBox, gridfinityBin, gridfinityBaseplate, penHolder, nameTag, wallHook, cableClip, hideFigure, figureGiftBox, mazeBox, cubePuzzle, lithophane, imageOutline] as unknown as Template[];
 
 export function getTemplate(id: string): Template | undefined {
   return templates.find((t) => t.id === id);
