@@ -256,7 +256,7 @@ button.link.danger { color: var(--error); }
 .sk-loop:not(.active) .sk-pt { stroke: #7a8494; }
 .sk-pt.on { fill: #6ea8fe; stroke: #fff; }
 .sk-len { fill: #cfd6e0; font-size: 11px; text-anchor: middle; paint-order: stroke; stroke: #15171b; stroke-width: 3; cursor: text; }
-.sk-r { fill: #f1c40f; font-size: 11px; cursor: text; }
+.sk-r { fill: #f1c40f; font-size: 11px; text-anchor: middle; paint-order: stroke; stroke: #15171b; stroke-width: 3; cursor: text; }
 .gizmo-bar .pick-hint { color: #f1c40f; font-size: 13px; }
 .studio-view { position: absolute; inset: 0; }
 .studio.sketching .studio-view { left: 62%; }
@@ -268,7 +268,18 @@ button.link.danger { color: var(--error); }
 .sk-inline { position: absolute; width: 72px; padding: 2px 4px; font-size: 13px; z-index: 2; }
 .sketch-dims { list-style: none; margin: 0; padding: 0; }
 .sketch-dims li { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; font-size: 13px; }
-.sketch-dims li > span:first-child { flex: none; width: 58px; }
+.sketch-dims li > span:first-child { flex: 1; min-width: 0; font-size: 12px; }
+.sketch-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.sketch-tools button { padding: 4px 2px; font-size: 12px; }
+.sketch-paper svg.tool { cursor: pointer; }
+.sketch-tool-hint { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); margin: 0; padding: 4px 12px; font-size: 13px; border-radius: 6px; background: rgba(241, 196, 15, 0.92); color: #1b1d22; z-index: 2; pointer-events: none; }
+.sk-mark { fill: #9fd3a8; font-size: 10px; font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: #15171b; stroke-width: 3; pointer-events: none; }
+.sk-pick { stroke: #f1c40f; stroke-width: 4; opacity: 0.8; fill: none; }
+.sk-pt.picked { fill: #f1c40f; stroke: #fff; }
+.sk-origin { fill: none; stroke: #f1c40f; stroke-width: 2; }
+.sk-origin.on { fill: #f1c40f; }
+.sk-dim { stroke: #f1c40f; stroke-width: 1; stroke-dasharray: 4 3; fill: none; opacity: 0.8; }
+.sk-dim-ext { stroke: #f1c40f; stroke-width: 0.6; stroke-dasharray: 2 3; fill: none; opacity: 0.5; }
 .sketch-dims input { width: 64px; min-width: 0; }
 .sketch-dims .unit { color: var(--muted); font-size: 12px; }
 .sketch-warn { margin: 0 0 10px; padding: 6px 8px; font-size: 12px; border-radius: 6px; background: rgba(240, 185, 74, 0.15); border: 1px solid var(--warn); color: #ffe7b8; }

@@ -5,11 +5,20 @@ import {
   axisEdges,
   circleLoop,
   closestOnSegment,
+  CONFLICT,
+  dimKey,
+  dimKind,
+  dimLoops,
+  dimMeasure,
+  dimPts,
   dimsAfterDelete,
   dimsAfterInsert,
   dimsAfterLoopDelete,
-  edgeLength,
+  dimValid,
+  edgeCount,
+  keepSatisfied,
   lLoop,
+  linkedLoops,
   loopArea,
   polygonLoop,
   rectLoop,
@@ -17,7 +26,11 @@ import {
   solveSketch,
   starLoop,
   type Dim,
+  type DimKind,
+  type EdgeRef,
   type Loop,
+  type Pin,
+  type PtRef,
   type SketchPt,
 } from '@/lib/studio/sketch';
 
@@ -43,19 +56,86 @@ type Drag =
   | { kind: 'pt'; loop: number; pt: number; moved: boolean; start: Loop[] }
   | { kind: 'pan'; sx: number; sy: number; view: View; moved: boolean }
   | null;
-/** The inline number box on the drawing: an edge length or a corner radius. */
-type Inline = { kind: 'len'; loop: number; edge: number; x: number; y: number } | { kind: 'r'; loop: number; pt: number; x: number; y: number } | null;
+/** The inline number box on the drawing: a constraint's value or a corner radius. */
+type Inline = { kind: 'dim'; dim: Dim; replace?: number; x: number; y: number } | { kind: 'r'; loop: number; pt: number; x: number; y: number } | null;
+/** A constraint tool waiting for clicks (pair tools remember the first pick). */
+type ToolKind = Exclude<DimKind, 'len'>;
+type Tool = { kind: ToolKind; first?: EdgeRef | PtRef } | null;
 
 const HIT = 9; // px
 const GRIDS = [0.5, 1, 2, 5, 10];
-const CONFLICT = 0.02; // mm left over after solving = dimensions fight
 const round2 = (v: number) => Math.round(v * 100) / 100;
 const fmtLen = (v: number) => String(Math.round(v * 100) / 100);
+const EDGE_TOOLS: ToolKind[] = ['h', 'v', 'par', 'perp', 'eq'];
+const TOOLS: { kind: ToolKind; label: string; title: string }[] = [
+  { kind: 'h', label: '水平', title: '讓一條邊保持水平' },
+  { kind: 'v', label: '垂直', title: '讓一條邊保持垂直' },
+  { kind: 'par', label: '平行', title: '兩條邊平行' },
+  { kind: 'perp', label: '互相垂直', title: '兩條邊夾 90°' },
+  { kind: 'eq', label: '等長', title: '兩條邊一樣長' },
+  { kind: 'angle', label: '角度', title: '鎖定一個角的角度' },
+  { kind: 'dx', label: '水平距離', title: '兩點（或點到原點）的左右距離' },
+  { kind: 'dy', label: '垂直距離', title: '兩點（或點到原點）的上下距離' },
+  { kind: 'dist', label: '距離', title: '兩點（或點到原點）的直線距離' },
+];
+
+/** The value a user sees and types for a constraint (mm or °); null if it has none. */
+function shownValue(d: Dim): number | null {
+  switch (d.kind) {
+    case undefined:
+    case 'len':
+      return d.len;
+    case 'angle':
+      return d.deg;
+    case 'dx':
+    case 'dy':
+      return Math.abs(d.val);
+    case 'dist':
+      return d.val;
+    default:
+      return null;
+  }
+}
+/** The constraint with a typed value (distances keep their side; a negative value flips it). */
+function withValue(d: Dim, v: number): Dim {
+  switch (d.kind) {
+    case undefined:
+    case 'len':
+      return { ...d, len: round2(v) };
+    case 'angle':
+      return { ...d, deg: round2(v) };
+    case 'dx':
+    case 'dy':
+      return { ...d, val: round2((Math.sign(d.val) || 1) * v) };
+    case 'dist':
+      return { ...d, val: round2(v) };
+    default:
+      return d;
+  }
+}
+/** The constraint set to what the sketch measures now (a starting value to edit). */
+function measured(d: Dim, loops: Loop[]): Dim {
+  const m = dimMeasure(d, loops) ?? 0;
+  switch (d.kind) {
+    case undefined:
+    case 'len':
+      return { ...d, len: round2(m) };
+    case 'angle':
+      return { ...d, deg: round2(m) };
+    case 'dx':
+    case 'dy':
+    case 'dist':
+      return { ...d, val: round2(m) };
+    default:
+      return d;
+  }
+}
+const unitOf = (d: Dim) => (d.kind === 'angle' ? '°' : 'mm');
 
 /**
  * 2D sketch editor: click to add points, drag them, click an edge to insert
- * one, give corners a radius, type an edge's length to lock it. Y points up,
- * like the body's own XY plane.
+ * one, give corners a radius, lock lengths, angles, distances and relations
+ * between edges. Y points up, like the body's own XY plane.
  */
 export default function SketchEditor({ name, sketch, onChange, refs, revolve, onClose }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -67,6 +147,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   const [sel, setSel] = useState<Sel>(null);
   const [grid, setGrid] = useState(1);
   const [snap, setSnap] = useState(true);
+  const [tool, setTool] = useState<Tool>(null);
   const [inline, setInlineState] = useState<Inline>(null);
   // The open inline box, read synchronously so Enter-then-blur applies once.
   const inlineRef = useRef<Inline>(null);
@@ -123,6 +204,14 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     fitted.current = stage;
     fit();
   }, [size, refs, fit]);
+  /** A bigger size can push points off the paper: frame them again. */
+  const refitIfOff = (loops: Loop[]) => {
+    const off = loops.flat().some(([x, y]) => {
+      const [px, py] = toPx(x, y);
+      return px < 10 || py < 10 || px > size.w - 10 || py > size.h - 10;
+    });
+    if (off) fit(loops);
+  };
 
   const commit = (loops: Loop[], nextDims: Dim[] = dims, key?: string) => {
     setDraft(loops);
@@ -131,16 +220,24 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     onChange({ loops, dims: nextDims }, key);
   };
   const setPt = (loops: Loop[], l: number, i: number, p: SketchPt) => loops.map((lp, li) => (li === l ? lp.map((q, qi) => (qi === i ? p : q)) : lp));
-  const loopHasDims = (l: number) => dims.some((d) => d.loop === l);
+  const ptAt = (r: PtRef): [number, number] => (r.loop < 0 ? [0, 0] : [draft[r.loop]?.[r.pt]?.[0] ?? 0, draft[r.loop]?.[r.pt]?.[1] ?? 0]);
 
   /**
-   * Re-fit the other points around a moved point so locked lengths hold and
-   * straight (horizontal / vertical) edges stay straight. null = impossible.
+   * Re-fit the other points around a moved point so constraints hold and
+   * straight (horizontal / vertical) edges stay straight. With `soft`, a
+   * point that can't go where it was put slides as near as it can (a point
+   * locked 10 mm right of the origin can still move up and down).
+   * null = impossible.
    */
-  const settle = (loops: Loop[], dimsNow: Dim[], pinned: { loop: number; pt: number }, axisFrom: Loop[]) => {
-    if (!dimsNow.some((d) => d.loop === pinned.loop)) return loops;
-    const r = solveSketch(loops, dimsNow, [pinned], axisEdges(axisFrom).filter((e) => e.loop === pinned.loop));
-    return r.err > CONFLICT ? null : r.loops;
+  const settle = (loops: Loop[], dimsNow: Dim[], pinned: PtRef, axisFrom: Loop[], soft = false) => {
+    if (!dimsNow.some((d) => dimLoops(d, loops).includes(pinned.loop))) return loops;
+    const comp = linkedLoops(dimsNow, loops, [pinned.loop]);
+    const ax = axisEdges(axisFrom).filter((e) => comp.has(e.loop));
+    const r = solveSketch(loops, dimsNow, [pinned], ax);
+    if (r.err <= CONFLICT) return r.loops;
+    if (!soft) return null;
+    const s = solveSketch(loops, dimsNow, [{ ...pinned, w: 0.01 }], ax);
+    return s.err <= CONFLICT ? s.loops : null;
   };
 
   /** Snap a point (mm): nearby vertices first, then lining up with neighbours, then the grid. */
@@ -186,27 +283,34 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     }
     return null;
   };
+  const hitOrigin = (px: number, py: number) => {
+    const [ox, oy] = toPx(0, 0);
+    return Math.hypot(ox - px, oy - py) <= HIT;
+  };
 
-  const hitEdge = (px: number, py: number) => {
-    const lp = draft[active];
-    if (!lp || lp.length < 2) return null;
-    let best: { i: number; q: [number, number] } | null = null, bd = HIT;
-    for (let i = 0; i < lp.length; i++) {
-      const a = toPx(lp[i][0], lp[i][1]), b = toPx(lp[(i + 1) % lp.length][0], lp[(i + 1) % lp.length][1]);
-      const c = closestOnSegment([px, py], a, b);
-      if (c.dist < bd && c.t > 0.05 && c.t < 0.95) {
-        bd = c.dist;
-        best = { i, q: c.q };
+  /** Nearest edge within reach: of the active loop (to insert on), or of any loop (to constrain). */
+  const hitEdge = (px: number, py: number, anyLoop = false) => {
+    let best: { loop: number; i: number; q: [number, number] } | null = null, bd = HIT;
+    draft.forEach((lp, l) => {
+      if (!anyLoop && l !== active) return;
+      for (let i = 0; i < edgeCount(lp.length); i++) {
+        const a = toPx(lp[i][0], lp[i][1]), b = toPx(lp[(i + 1) % lp.length][0], lp[(i + 1) % lp.length][1]);
+        const c = closestOnSegment([px, py], a, b);
+        if (c.dist < bd && (anyLoop || (c.t > 0.05 && c.t < 0.95))) {
+          bd = c.dist;
+          best = { loop: l, i, q: c.q };
+        }
       }
-    }
-    return best;
+    });
+    return best as { loop: number; i: number; q: [number, number] } | null;
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (inline) return;
     const { px, py } = eventPx(e);
     (e.target as Element).setPointerCapture?.(e.pointerId);
-    if (e.button === 0 && !e.shiftKey) {
+    if (tool && e.button === 0 && toolClick(px, py)) return;
+    if (!tool && e.button === 0 && !e.shiftKey) {
       const h = hitPoint(px, py);
       if (h) {
         setActive(h.loop);
@@ -234,9 +338,9 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
       const [x, y] = snapPt(...toMm(px, py), { loop: d.loop, pt: d.pt });
       setDraft((cur) => {
         const moved = setPt(cur, d.loop, d.pt, [x, y, cur[d.loop][d.pt][2]]);
-        // Alt drags freely; otherwise locked lengths and straight edges follow.
+        // Alt drags freely; otherwise constraints and straight edges follow.
         if (e.altKey) return moved;
-        return settle(moved, dims, { loop: d.loop, pt: d.pt }, d.start) ?? cur;
+        return settle(moved, dims, { loop: d.loop, pt: d.pt }, d.start, true) ?? cur;
       });
     }
   };
@@ -248,13 +352,13 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     if (!d) return;
     if (d.kind === 'pt') {
       if (!d.moved) return;
-      // Free (Alt) drags can break locked lengths: drop the ones that no longer hold.
-      const kept = dims.filter((dm) => Math.abs(edgeLength(draft[dm.loop] ?? [], dm.edge) - dm.len) < CONFLICT);
+      // Free (Alt) drags can break constraints: drop the ones that no longer hold.
+      const kept = keepSatisfied(dims, draft);
       commit(draft, kept);
-      if (kept.length < dims.length) setWarn('自由拖曳改變了已鎖定的長度，那些尺寸已解除');
+      if (kept.length < dims.length) setWarn('自由拖曳改變了鎖定的尺寸或限制，那些已解除');
       return;
     }
-    if (d.moved || e.button !== 0) return;
+    if (d.moved || e.button !== 0 || tool) return;
     // A click on empty paper: insert on an edge, or add a point.
     const { px, py } = eventPx(e);
     const edge = hitEdge(px, py);
@@ -262,7 +366,8 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
       const [x, y] = snapPt(...toMm(...edge.q));
       const lp = [...draft[active]];
       lp.splice(edge.i + 1, 0, [x, y, 0]);
-      commit(draft.map((l, i) => (i === active ? lp : l)), dimsAfterInsert(dims, active, edge.i + 1, draft[active].length));
+      const next = draft.map((l, i) => (i === active ? lp : l));
+      commit(next, keepSatisfied(dimsAfterInsert(dims, active, edge.i + 1, draft[active].length), next));
       setSel({ loop: active, pt: edge.i + 1 });
       return;
     }
@@ -276,7 +381,8 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     const lp = [...(draft[active] ?? [])];
     const at = sel && sel.loop === active ? sel.pt + 1 : lp.length;
     lp.splice(at, 0, [x, y, 0]);
-    commit(draft.map((l, i) => (i === active ? lp : l)), dimsAfterInsert(dims, active, at, lp.length - 1));
+    const next = draft.map((l, i) => (i === active ? lp : l));
+    commit(next, keepSatisfied(dimsAfterInsert(dims, active, at, lp.length - 1), next));
     setSel({ loop: active, pt: at });
   };
 
@@ -293,8 +399,10 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     if (!sel) return;
     const old = draft[sel.loop];
     const lp = old.filter((_, i) => i !== sel.pt);
-    if (lp.length) commit(draft.map((l, i) => (i === sel.loop ? lp : l)), dimsAfterDelete(dims, sel.loop, sel.pt, old.length));
-    else commit(draft.filter((_, i) => i !== sel.loop), dimsAfterLoopDelete(dims, sel.loop));
+    if (lp.length) {
+      const next = draft.map((l, i) => (i === sel.loop ? lp : l));
+      commit(next, keepSatisfied(dimsAfterDelete(dims, sel.loop, sel.pt, old.length), next));
+    } else commit(draft.filter((_, i) => i !== sel.loop), dimsAfterLoopDelete(dims, sel.loop));
     setSel(lp.length ? { loop: sel.loop, pt: Math.max(0, sel.pt - 1) } : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sel, draft, dims]);
@@ -312,34 +420,101 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
         e.preventDefault();
         deletePoint();
       } else if (e.key === 'Escape') {
-        if (sel) setSel(null);
+        if (tool) setTool(tool.first ? { kind: tool.kind } : null);
+        else if (sel) setSel(null);
         else onClose();
       } else if (e.key === 'Enter') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [deletePoint, sel, onClose]);
+  }, [deletePoint, sel, tool, onClose]);
 
-  /* ---------- Dimensions ---------- */
+  /* ---------- Constraints ---------- */
 
-  /** Lock edge `edge` of loop `l` at `len` mm, moving the rest to fit (its start point stays). */
-  const setLength = (l: number, edge: number, len: number) => {
-    if (!(len > 0) || !draft[l]) return;
-    const nextDims = [...dims.filter((d) => !(d.loop === l && d.edge === edge)), { loop: l, edge, len: round2(len) }];
-    const r = solveSketch(draft, nextDims, [{ loop: l, pt: edge }], axisEdges(draft).filter((e) => e.loop === l));
-    if (r.err > CONFLICT) {
-      setWarn(`${fmtLen(len)} mm 跟其他鎖定的尺寸（或水平／垂直的邊）衝突，沒有套用。先解除其中一個尺寸再試。`);
-      return;
+  /** Points held still while a new constraint is applied (the rest moves to fit). */
+  const pinsFor = (d: Dim): Pin[] => {
+    const n = (l: number) => draft[l]?.length ?? 0;
+    switch (d.kind) {
+      case undefined:
+      case 'len':
+      case 'h':
+      case 'v':
+        return [{ loop: d.loop, pt: d.edge }];
+      case 'angle':
+        return [{ loop: d.loop, pt: (d.pt + n(d.loop) - 1) % n(d.loop) }, { loop: d.loop, pt: d.pt }];
+      case 'par':
+      case 'perp':
+      case 'eq':
+        return [{ loop: d.a.loop, pt: d.a.edge }, { loop: d.a.loop, pt: (d.a.edge + 1) % n(d.a.loop) }, { loop: d.b.loop, pt: d.b.edge }];
+      default:
+        return d.a.loop >= 0 ? [d.a] : [];
     }
-    commit(r.loops, nextDims, `len:${l}:${edge}`);
-    // A bigger size can push points off the paper: frame them again.
-    const off = r.loops.flat().some(([x, y]) => {
-      const [px, py] = toPx(x, y);
-      return px < 10 || py < 10 || px > size.w - 10 || py > size.h - 10;
-    });
-    if (off) fit(r.loops);
   };
-  const unlock = (l: number, edge: number) => commit(draft, dims.filter((d) => !(d.loop === l && d.edge === edge)));
+
+  /**
+   * Add (or change) a constraint and move the sketch to satisfy it. Straight
+   * edges stay straight where they can; the ones the constraint itself turns
+   * are let go. Returns false (and says why) if it can't hold.
+   */
+  const applyDim = (d: Dim, replace?: number): boolean => {
+    if (!dimValid(d, draft)) {
+      const v = shownValue(d);
+      setWarn(v !== null && d.kind === 'angle' ? '角度要在 0° 到 360° 之間。' : '這個數值不能用（要大於 0）。');
+      return false;
+    }
+    const key = dimKey(d);
+    const next = [...dims.filter((x, i) => i !== replace && dimKey(x) !== key), d];
+    let start = draft;
+    const pins = pinsFor(d);
+    // A distance to another loop (placing a hole) carries that loop along,
+    // with whatever is already tied to it, as one rigid piece.
+    const carry =
+      (d.kind === 'dx' || d.kind === 'dy' || d.kind === 'dist') && d.a.loop !== d.b.loop
+        ? (() => {
+            const mover = d.b.loop >= 0 ? d.b : d.a, fixed = mover === d.b ? d.a : d.b;
+            // Ties straight to the fixed side don't count (a hole placed left–right
+            // from the outline still moves up–down on its own).
+            const ties = dims.filter((x) => !dimLoops(x, draft).includes(fixed.loop) && !dimPts(x, draft).some((r) => r.loop === fixed.loop));
+            const group = linkedLoops(ties, draft, [mover.loop]);
+            return group.has(fixed.loop) ? null : group;
+          })()
+        : null;
+    if (carry && (d.kind === 'dx' || d.kind === 'dy' || d.kind === 'dist')) {
+      const moverIsB = d.b.loop >= 0;
+      const A = ptAt(d.a), B = ptAt(d.b);
+      let tx = 0, ty = 0;
+      if (d.kind === 'dx') tx = d.val - (B[0] - A[0]);
+      else if (d.kind === 'dy') ty = d.val - (B[1] - A[1]);
+      else {
+        const len = Math.hypot(B[0] - A[0], B[1] - A[1]);
+        const ux = len > 1e-9 ? (B[0] - A[0]) / len : 1, uy = len > 1e-9 ? (B[1] - A[1]) / len : 0;
+        tx = A[0] + ux * d.val - B[0];
+        ty = A[1] + uy * d.val - B[1];
+      }
+      if (!moverIsB) { tx = -tx; ty = -ty; }
+      start = draft.map((lp, l) => (carry.has(l) ? lp.map(([x, y, r]) => [round2(x + tx), round2(y + ty), r] as SketchPt) : lp));
+    }
+    const comp = linkedLoops(next, start, dimLoops(d, start));
+    const touched = dimPts(d, start);
+    const has = (l: number, p: number) => touched.some((r) => r.loop === l && r.pt === p);
+    const ax = axisEdges(start).filter((e) => comp.has(e.loop));
+    // Only constraints that turn edges may let straight edges go; a length that
+    // can't fit a rectangle is a conflict, not a reason to make a trapezoid.
+    const turns = d.kind === 'angle' || d.kind === 'par' || d.kind === 'perp' || d.kind === 'h' || d.kind === 'v';
+    const tiers = turns ? [ax, ax.filter((e) => !(has(e.loop, e.a) && has(e.loop, e.b))), ax.filter((e) => !has(e.loop, e.a) && !has(e.loop, e.b))] : [ax];
+    for (const t of tiers) {
+      const r = solveSketch(start, next, pins, t);
+      if (r.err <= CONFLICT) {
+        commit(r.loops, next, `dim:${key}`);
+        refitIfOff(r.loops);
+        return true;
+      }
+    }
+    const v = shownValue(d);
+    setWarn(`${v !== null ? `${fmtLen(v)} ${unitOf(d)} ` : `「${describe(d)}」`}跟其他鎖定的尺寸或限制（或水平／垂直的邊）衝突，沒有套用。先解除其中一個再試。`);
+    return false;
+  };
+  const unlockAt = (i: number) => commit(draft, dims.filter((_, j) => j !== i));
 
   const setRadius = (l: number, pt: number, r: number) => {
     const p = draft[l]?.[pt];
@@ -347,13 +522,131 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     commit(setPt(draft, l, pt, [p[0], p[1], Math.max(0, round2(r))]), dims, `r:${l}:${pt}`);
   };
 
+  /** Open the number box for a constraint, starting from its locked value or what it measures now. */
+  const editDim = (d: Dim, x: number, y: number) => {
+    const key = dimKey(d);
+    const i = dims.findIndex((o) => dimKey(o) === key && dimKind(o) === dimKind(d));
+    setInline({ kind: 'dim', dim: i >= 0 ? dims[i] : measured(d, draft), replace: i >= 0 ? i : undefined, x, y });
+  };
+
   const applyInline = (raw: string) => {
     const v = parseFloat(raw);
     const it = inlineRef.current;
     setInline(null);
     if (!it || !Number.isFinite(v)) return;
-    if (it.kind === 'len') setLength(it.loop, it.edge, v);
+    if (it.kind === 'dim') applyDim(withValue(it.dim, v), it.replace);
     else setRadius(it.loop, it.pt, v);
+  };
+
+  /**
+   * Open a number box only once the press is over: opened during pointerdown,
+   * the browser's own mousedown focus change would blur (and apply) it at once.
+   */
+  const later = (fn: () => void) => window.setTimeout(fn, 0);
+
+  /** A click while a constraint tool is on. true = it was used. */
+  const toolClick = (px: number, py: number): boolean => {
+    if (!tool) return false;
+    const k = tool.kind;
+    if (EDGE_TOOLS.includes(k)) {
+      const h = hitEdge(px, py, true);
+      if (!h) return false;
+      const e: EdgeRef = { loop: h.loop, edge: h.i };
+      setActive(h.loop);
+      if (k === 'h' || k === 'v') {
+        applyDim({ kind: k, loop: e.loop, edge: e.edge });
+        return true;
+      }
+      const f = tool.first as EdgeRef | undefined;
+      if (!f) setTool({ kind: k, first: e });
+      else if (f.loop !== e.loop || f.edge !== e.edge) {
+        applyDim({ kind: k as 'par' | 'perp' | 'eq', a: f, b: e });
+        setTool({ kind: k });
+      }
+      return true;
+    }
+    if (k === 'angle') {
+      const h = hitPoint(px, py);
+      if (!h || (draft[h.loop]?.length ?? 0) < 3) return false;
+      setActive(h.loop);
+      const [lx, ly] = cornerLabel(h.loop, h.pt);
+      later(() => editDim({ kind: 'angle', loop: h.loop, pt: h.pt, deg: 90 }, lx, ly));
+      return true;
+    }
+    const h: PtRef | null = hitPoint(px, py) ?? (hitOrigin(px, py) ? { loop: -1, pt: 0 } : null);
+    if (!h) return false;
+    if (h.loop >= 0) setActive(h.loop);
+    const f = tool.first as PtRef | undefined;
+    if (!f) {
+      setTool({ kind: k, first: h });
+      return true;
+    }
+    if (f.loop === h.loop && f.pt === h.pt) return true;
+    const [ax, ay] = toPx(...ptAt(f)), [bx, by] = toPx(...ptAt(h));
+    later(() => editDim({ kind: k as 'dx' | 'dy' | 'dist', a: f, b: h, val: 1 }, (ax + bx) / 2, (ay + by) / 2));
+    setTool({ kind: k });
+    return true;
+  };
+
+  /* ---------- Labels ---------- */
+
+  // Loop names are spelled out when the constraint isn't all on the active loop.
+  let named = false;
+  const loopName = (l: number) => (l === active && !named ? '' : `輪廓 ${l + 1} `);
+  const edgeName = (e: EdgeRef) => {
+    const n = draft[e.loop]?.length ?? 0;
+    return `${loopName(e.loop)}邊 ${e.edge + 1}–${((e.edge + 1) % Math.max(1, n)) + 1}`;
+  };
+  const ptName = (r: PtRef) => (r.loop < 0 ? '原點' : `${loopName(r.loop)}點 ${r.pt + 1}`);
+  const describe = (d: Dim): string => {
+    named = dimLoops(d, draft).some((l) => l !== active);
+    switch (d.kind) {
+      case undefined:
+      case 'len':
+        return `${edgeName(d)} 長`;
+      case 'h':
+        return `${edgeName(d)} 水平`;
+      case 'v':
+        return `${edgeName(d)} 垂直`;
+      case 'angle':
+        return `${ptName(d)} 的角`;
+      case 'par':
+        return `${edgeName(d.a)} ∥ ${edgeName(d.b)}`;
+      case 'perp':
+        return `${edgeName(d.a)} ⊥ ${edgeName(d.b)}`;
+      case 'eq':
+        return `${edgeName(d.a)} ＝ ${edgeName(d.b)}`;
+      case 'dx':
+        return `${ptName(d.a)}→${ptName(d.b)} 左右`;
+      case 'dy':
+        return `${ptName(d.a)}→${ptName(d.b)} 上下`;
+      case 'dist':
+        return `${ptName(d.a)}→${ptName(d.b)} 距離`;
+    }
+  };
+
+  /** Where a corner's angle label goes: inside the corner, along its bisector (px). */
+  const cornerLabel = (l: number, i: number, dist = 26): [number, number] => {
+    const lp = draft[l];
+    const n = lp.length;
+    const C = lp[i], A = lp[(i + n - 1) % n], B = lp[(i + 1) % n];
+    const ux = A[0] - C[0], uy = A[1] - C[1], vx = B[0] - C[0], vy = B[1] - C[1];
+    const lu = Math.hypot(ux, uy) || 1, lv = Math.hypot(vx, vy) || 1;
+    let bx = ux / lu + vx / lv, by = uy / lu + vy / lv;
+    const lb = Math.hypot(bx, by);
+    const s = loopArea(lp) >= 0 ? 1 : -1;
+    if (lb < 1e-6) {
+      // Straight through: the inside is to the left of travel on a counter-clockwise loop.
+      bx = (s * uy) / lu;
+      by = (-s * ux) / lu;
+    } else {
+      bx /= lb;
+      by /= lb;
+      const deg = dimMeasure({ kind: 'angle', loop: l, pt: i, deg: 90 }, draft) ?? 0;
+      if (deg > 180) { bx = -bx; by = -by; }
+    }
+    const [cx, cy] = toPx(C[0], C[1]);
+    return [cx + bx * dist, cy - by * dist + 4];
   };
 
   /* ---------- Drawing ---------- */
@@ -379,8 +672,44 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   const shapePath = draft.filter((l) => l.length >= 3).map((l) => path(roundLoop(l))).join('');
   const [ox, oy] = toPx(0, 0);
   const selPt = sel ? draft[sel.loop]?.[sel.pt] : undefined;
-  const activeDims = dims.filter((d) => d.loop === active).sort((a, b) => a.edge - b.edge);
   const stop = (e: React.PointerEvent) => e.stopPropagation();
+
+  // Relation marks per edge: H, V, ∥1, ⊥2, =3 (pairs numbered so both edges show the same number).
+  const marks = useMemo(() => {
+    const m = new Map<string, string[]>();
+    const add = (e: EdgeRef, s: string) => m.set(`${e.loop}:${e.edge}`, [...(m.get(`${e.loop}:${e.edge}`) ?? []), s]);
+    let pair = 0;
+    for (const d of dims) {
+      if (d.kind === 'h' || d.kind === 'v') add(d, d.kind.toUpperCase());
+      else if (d.kind === 'par' || d.kind === 'perp' || d.kind === 'eq') {
+        pair++;
+        const s = `${d.kind === 'par' ? '∥' : d.kind === 'perp' ? '⊥' : '='}${pair}`;
+        add(d.a, s);
+        add(d.b, s);
+      }
+    }
+    return m;
+  }, [dims]);
+  // Constraints of the active loop (and the ones tying it to others), lengths first by edge.
+  const activeDims = dims
+    .map((d, i) => ({ d, i }))
+    .filter(({ d }) => dimLoops(d, draft).includes(active))
+    .sort((a, b) => {
+      const la = dimKind(a.d) === 'len', lb = dimKind(b.d) === 'len';
+      if (la !== lb) return la ? -1 : 1;
+      if (la && lb) return (a.d as { edge: number }).edge - (b.d as { edge: number }).edge;
+      return a.i - b.i;
+    });
+  const pickEdge = tool?.first && 'edge' in tool.first ? tool.first : null;
+  const pickPt = tool?.first && 'pt' in tool.first ? tool.first : null;
+  const toolHint = (() => {
+    if (!tool) return '';
+    const t = TOOLS.find((x) => x.kind === tool.kind)!;
+    if (tool.kind === 'h' || tool.kind === 'v') return `${t.label}：點一條邊`;
+    if (tool.kind === 'par' || tool.kind === 'perp' || tool.kind === 'eq') return `${t.label}：點${tool.first ? '第二' : '第一'}條邊`;
+    if (tool.kind === 'angle') return '角度：點一個角';
+    return `${t.label}：點${tool.first ? '第二' : '第一'}個點（也可以點原點）`;
+  })();
 
   const addLoop = (l: Loop) => {
     const [cx, cy] = [round2(Math.round(view.cx / grid) * grid), round2(Math.round(view.cy / grid) * grid)];
@@ -391,7 +720,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     setSel(null);
   };
 
-  /** Typing a point's X / Y moves it like a drag (locked lengths follow). */
+  /** Typing a point's X / Y moves it like a drag (constraints follow). */
   const editSel = (i: 0 | 1 | 2, v: number) => {
     if (!sel || !selPt || !Number.isFinite(v)) return;
     if (i === 2) return setRadius(sel.loop, sel.pt, v);
@@ -400,7 +729,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     const moved = setPt(draft, sel.loop, sel.pt, p);
     const settled = settle(moved, dims, sel, draft);
     if (!settled) {
-      setWarn('這個位置跟鎖定的尺寸衝突，沒有套用。');
+      setWarn('這個位置跟鎖定的尺寸或限制衝突，沒有套用。');
       return;
     }
     commit(settled, dims, `pt:${sel.loop}:${sel.pt}:${i}`);
@@ -409,9 +738,14 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   return (
     <div className="sketch-editor" role="dialog" aria-label={`編輯草圖：${name}`}>
       <div className="sketch-paper">
+        {tool && (
+          <p className="sketch-tool-hint" role="status">
+            {toolHint}（Esc 結束）
+          </p>
+        )}
         <svg
           ref={svgRef}
-          className={dragging ? 'dragging' : ''}
+          className={[dragging ? 'dragging' : '', tool ? 'tool' : ''].join(' ')}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -428,47 +762,68 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
               旋轉軸
             </text>
           )}
+          {tool && !EDGE_TOOLS.includes(tool.kind) && tool.kind !== 'angle' && <circle cx={ox} cy={oy} r={5} className={pickPt?.loop === -1 ? 'sk-origin on' : 'sk-origin'} />}
           {refs.map((r, i) => (
             <path key={`ref${i}`} d={path(r)} className="sk-ref" />
           ))}
           <path d={shapePath} className="sk-fill" fillRule="evenodd" />
+          {pickEdge && draft[pickEdge.loop] && (() => {
+            const lp = draft[pickEdge.loop];
+            const [ax, ay] = toPx(lp[pickEdge.edge][0], lp[pickEdge.edge][1]);
+            const q = lp[(pickEdge.edge + 1) % lp.length];
+            const [bx, by] = toPx(q[0], q[1]);
+            return <path d={`M${ax} ${ay}L${bx} ${by}`} className="sk-pick" />;
+          })()}
           {draft.map((lp, li) => (
             <g key={li} className={li === active ? 'sk-loop active' : 'sk-loop'}>
               {lp.length >= 2 && <path d={path(lp.map(([x, y]) => [x, y]))} className="sk-poly" />}
-              {li === active &&
-                lp.length >= 2 &&
+              {lp.length >= 2 &&
                 lp.map((p, i) => {
-                  if (lp.length === 2 && i === 1) return null;
+                  if (i >= edgeCount(lp.length)) return null;
                   const q = lp[(i + 1) % lp.length];
                   const [ax, ay] = toPx(p[0], p[1]), [bx, by] = toPx(q[0], q[1]);
-                  const locked = dims.find((d) => d.loop === li && d.edge === i);
-                  if (!locked && Math.hypot(bx - ax, by - ay) < 40) return null;
-                  const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-                  // Label just outside the edge's midpoint (counter-clockwise loops have the outside on the right).
                   const ex = bx - ax, ey = by - ay, el = Math.hypot(ex, ey) || 1;
+                  // Counter-clockwise loops have the outside on the right.
                   const side = loopArea(lp) > 0 ? -1 : 1;
-                  const lx = (ax + bx) / 2 + (side * ey / el) * 12, ly = (ay + by) / 2 - (side * ex / el) * 12 + 4;
-                  return (
+                  const mx = (ax + bx) / 2, my = (ay + by) / 2;
+                  const mk = marks.get(`${li}:${i}`);
+                  const out = [];
+                  if (mk)
+                    out.push(
+                      <text key={`mk${i}`} x={mx - ((side * ey) / el) * 12} y={my + ((side * ex) / el) * 12 + 4} className="sk-mark">
+                        {mk.join(' ')}
+                      </text>,
+                    );
+                  if (li !== active) return out;
+                  const locked = dims.find((d) => dimKind(d) === 'len' && (d as { loop: number }).loop === li && (d as { edge: number }).edge === i) as { len: number } | undefined;
+                  if (!locked && el < 40) return out;
+                  const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+                  const lx = mx + ((side * ey) / el) * 12, ly = my - ((side * ex) / el) * 12 + 4;
+                  out.push(
                     <text
                       key={`len${i}`}
                       x={lx}
                       y={ly}
                       className={locked ? 'sk-len locked' : 'sk-len'}
                       onPointerDown={stop}
-                      onClick={() => setInline({ kind: 'len', loop: li, edge: i, x: lx, y: ly })}
+                      onClick={() => editDim({ kind: 'len', loop: li, edge: i, len: 1 }, lx, ly)}
                     >
                       {locked ? `🔒${fmtLen(locked.len)}` : len.toFixed(len < 10 ? 1 : 0)}
-                    </text>
+                    </text>,
                   );
+                  return out;
                 })}
               {lp.map((p, i) => {
                 const [x, y] = toPx(p[0], p[1]);
+                // Radius label outside the corner (the angle label sits inside).
+                const [rx, ry] = lp.length >= 3 ? cornerLabel(li, i, -18) : [x + 8, y + 16];
                 const on = sel?.loop === li && sel.pt === i;
+                const picked = pickPt?.loop === li && pickPt.pt === i;
                 return (
                   <g key={i}>
-                    <circle cx={x} cy={y} r={on ? 6 : 4.5} className={on ? 'sk-pt on' : 'sk-pt'} />
-                    {li === active && (p[2] > 0 || on) && (
-                      <text x={x + 8} y={y + 16} className="sk-r" onPointerDown={stop} onClick={() => setInline({ kind: 'r', loop: li, pt: i, x: x + 8, y: y + 16 })}>
+                    <circle cx={x} cy={y} r={on ? 6 : 4.5} className={on ? 'sk-pt on' : picked ? 'sk-pt picked' : 'sk-pt'} />
+                    {li === active && !tool && (p[2] > 0 || on) && (
+                      <text x={rx} y={ry} className="sk-r" onPointerDown={stop} onClick={() => setInline({ kind: 'r', loop: li, pt: i, x: rx, y: ry })}>
                         {p[2] > 0 ? `R${p[2]}` : 'R…'}
                       </text>
                     )}
@@ -477,21 +832,63 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
               })}
             </g>
           ))}
+          {/* Angles: locked ones, plus the selected corner's (click to lock). */}
+          {dims.map((d, di) => {
+            if (d.kind !== 'angle' || !dimValid(d, draft)) return null;
+            const [lx, ly] = cornerLabel(d.loop, d.pt);
+            return (
+              <text key={`ang${di}`} x={lx} y={ly} className="sk-len locked" onPointerDown={stop} onClick={() => editDim(d, lx, ly)}>
+                ∠{fmtLen(d.deg)}°
+              </text>
+            );
+          })}
+          {sel && !tool && (draft[sel.loop]?.length ?? 0) >= 3 && !dims.some((d) => d.kind === 'angle' && d.loop === sel.loop && d.pt === sel.pt) && (() => {
+            const [lx, ly] = cornerLabel(sel.loop, sel.pt);
+            const deg = dimMeasure({ kind: 'angle', loop: sel.loop, pt: sel.pt, deg: 90 }, draft) ?? 0;
+            return (
+              <text x={lx} y={ly} className="sk-len" onPointerDown={stop} onClick={() => editDim({ kind: 'angle', loop: sel.loop, pt: sel.pt, deg: 90 }, lx, ly)}>
+                ∠{deg.toFixed(deg % 1 ? 1 : 0)}°
+              </text>
+            );
+          })()}
+          {/* Distances between points (or to the origin). */}
+          {dims.map((d, di) => {
+            if ((d.kind !== 'dx' && d.kind !== 'dy' && d.kind !== 'dist') || !dimValid(d, draft)) return null;
+            const A = ptAt(d.a), B = ptAt(d.b);
+            const K: [number, number] = d.kind === 'dx' ? [B[0], A[1]] : d.kind === 'dy' ? [A[0], B[1]] : B;
+            const [ax, ay] = toPx(...A), [kx, ky] = toPx(...K), [bx, by] = toPx(...B);
+            let lx = (ax + kx) / 2, ly = (ay + ky) / 2;
+            if (d.kind === 'dx') ly -= 6;
+            else if (d.kind === 'dy') { lx -= 22; ly += 4; }
+            else {
+              const l = Math.hypot(bx - ax, by - ay) || 1;
+              lx += ((by - ay) / l) * 10;
+              ly -= ((bx - ax) / l) * 10 - 4;
+            }
+            lx = Math.max(24, Math.min(size.w - 24, lx));
+            ly = Math.max(14, Math.min(size.h - 6, ly));
+            return (
+              <g key={`dist${di}`}>
+                <path d={`M${ax} ${ay}L${kx} ${ky}`} className="sk-dim" />
+                {d.kind !== 'dist' && <path d={`M${kx} ${ky}L${bx} ${by}`} className="sk-dim-ext" />}
+                <text x={lx} y={ly} className="sk-len locked" onPointerDown={stop} onClick={() => editDim(d, lx, ly)}>
+                  {d.kind === 'dx' ? '↔' : d.kind === 'dy' ? '↕' : ''}
+                  {fmtLen(Math.abs(d.val))}
+                </text>
+              </g>
+            );
+          })}
         </svg>
         {inline && (
           <input
             className="sk-inline"
             style={{ left: inline.x - 36, top: inline.y - 16 }}
             type="number"
-            step={inline.kind === 'r' ? 0.5 : grid}
-            min={0}
+            step={inline.kind === 'r' ? 0.5 : inline.dim.kind === 'angle' ? 1 : grid}
+            min={inline.kind === 'dim' && (inline.dim.kind === 'dx' || inline.dim.kind === 'dy') ? undefined : 0}
             autoFocus
-            aria-label={inline.kind === 'len' ? '邊長（mm）' : '圓角半徑（mm）'}
-            defaultValue={
-              inline.kind === 'len'
-                ? fmtLen(dims.find((d) => d.loop === inline.loop && d.edge === inline.edge)?.len ?? edgeLength(draft[inline.loop] ?? [], inline.edge))
-                : String(draft[inline.loop]?.[inline.pt]?.[2] ?? 0)
-            }
+            aria-label={inline.kind === 'r' ? '圓角半徑（mm）' : inline.dim.kind === 'angle' ? '角度（°）' : inline.dim.kind === 'dx' || inline.dim.kind === 'dy' || inline.dim.kind === 'dist' ? '距離（mm）' : '邊長（mm）'}
+            defaultValue={inline.kind === 'dim' ? fmtLen(shownValue(inline.dim) ?? 0) : String(draft[inline.loop]?.[inline.pt]?.[2] ?? 0)}
             onFocus={(e) => e.target.select()}
             onKeyDown={(e) => {
               if (e.key === 'Enter') applyInline(e.currentTarget.value);
@@ -501,7 +898,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
           />
         )}
         <p className="sketch-hint">
-          點空白處加點（接在選取的點後面）・拖曳點移動（按住 Alt 不受尺寸限制）・點線段插點・點邊長數字輸入尺寸並鎖定・Delete 刪點・拖曳空白處平移・滾輪縮放
+          點空白處加點（接在選取的點後面）・拖曳點移動（按住 Alt 不受限制）・點線段插點・點邊長數字輸入尺寸並鎖定・選取點後點 ∠ 鎖角度・Delete 刪點・拖曳空白處平移・滾輪縮放
           {refs.length > 0 && '・虛線是這個平面上已有的形狀，可以吸附'}
         </p>
       </div>
@@ -538,28 +935,51 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
         </div>
 
         <fieldset className="param-group">
-          <legend>尺寸（鎖定的邊長）</legend>
+          <legend>加限制條件</legend>
+          <div className="sketch-tools">
+            {TOOLS.map((t) => (
+              <button
+                key={t.kind}
+                type="button"
+                className={tool?.kind === t.kind ? 'on' : 'secondary'}
+                title={t.title}
+                aria-pressed={tool?.kind === t.kind}
+                onClick={() => {
+                  setTool(tool?.kind === t.kind ? null : { kind: t.kind });
+                  setSel(null);
+                }}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset className="param-group">
+          <legend>尺寸與限制（{activeDims.length}）</legend>
           {activeDims.length ? (
             <ul className="sketch-dims">
-              {activeDims.map((d) => {
-                const n = draft[d.loop]?.length ?? 0;
+              {activeDims.map(({ d, i }) => {
+                const v = shownValue(d);
                 return (
-                  <li key={d.edge}>
-                    <span>
-                      邊 {d.edge + 1}–{((d.edge + 1) % n) + 1}
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={grid}
-                      aria-label={`邊 ${d.edge + 1} 的長度`}
-                      defaultValue={d.len}
-                      key={d.len}
-                      onKeyDown={(e) => e.key === 'Enter' && setLength(d.loop, d.edge, parseFloat(e.currentTarget.value))}
-                      onBlur={(e) => parseFloat(e.currentTarget.value) !== d.len && setLength(d.loop, d.edge, parseFloat(e.currentTarget.value))}
-                    />
-                    <span className="unit">mm</span>
-                    <button type="button" className="link" onClick={() => unlock(d.loop, d.edge)} title="解除鎖定">
+                  <li key={`${i}:${dimKey(d)}`}>
+                    <span className="sk-dim-name">{describe(d)}</span>
+                    {v !== null && (
+                      <>
+                        <input
+                          type="number"
+                          min={0}
+                          step={d.kind === 'angle' ? 1 : grid}
+                          aria-label={`${describe(d)}（${unitOf(d)}）`}
+                          defaultValue={v}
+                          key={v}
+                          onKeyDown={(e) => e.key === 'Enter' && applyDim(withValue(d, parseFloat(e.currentTarget.value)), i)}
+                          onBlur={(e) => parseFloat(e.currentTarget.value) !== v && applyDim(withValue(d, parseFloat(e.currentTarget.value)), i)}
+                        />
+                        <span className="unit">{unitOf(d)}</span>
+                      </>
+                    )}
+                    <button type="button" className="link" onClick={() => unlockAt(i)} title="解除這個限制">
                       解除
                     </button>
                   </li>
@@ -567,7 +987,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
               })}
             </ul>
           ) : (
-            <p className="muted">點圖上邊長的數字，輸入長度就會鎖定。鎖定後拖曳其他點，這些長度和水平／垂直的邊都會保持。</p>
+            <p className="muted">點圖上邊長的數字輸入長度就會鎖定；上面的按鈕可以加角度、距離、平行、等長等限制。拖曳其他點時，這些都會保持。</p>
           )}
         </fieldset>
 
@@ -594,7 +1014,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
             </div>
           </fieldset>
         ) : (
-          <p className="muted">點一個點可以改座標和圓角。</p>
+          <p className="muted">點一個點可以改座標、圓角和角度。</p>
         )}
 
         <div className="field">

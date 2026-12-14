@@ -144,17 +144,113 @@ export function closestOnSegment(p: P2, a: P2, b: P2) {
   return { q, t, dist: Math.hypot(p[0] - q[0], p[1] - q[1]) };
 }
 
-/* ---------- Dimensions ---------- */
+/* ---------- Dimensions & constraints ---------- */
 
-/** A locked length of edge `edge` (from point edge to point edge + 1, wrapping) of a loop. */
-export interface Dim {
-  loop: number;
-  edge: number;
-  len: number;
+/** A point of a loop; loop −1 is the sketch origin (0, 0), which never moves. */
+export type PtRef = { loop: number; pt: number };
+/** Edge `edge` of a loop runs from point edge to point edge + 1 (wrapping). */
+export type EdgeRef = { loop: number; edge: number };
+
+/** A locked edge length (the first kind there was, so `kind` may be missing). */
+export type LenDim = { kind?: 'len'; loop: number; edge: number; len: number };
+export type Dim =
+  | LenDim
+  /** Edge kept horizontal / vertical. */
+  | { kind: 'h' | 'v'; loop: number; edge: number }
+  /** Inside angle at a corner, in degrees (0–360, more than 180 = reflex). */
+  | { kind: 'angle'; loop: number; pt: number; deg: number }
+  /** Two edges parallel, perpendicular or the same length. */
+  | { kind: 'par' | 'perp' | 'eq'; a: EdgeRef; b: EdgeRef }
+  /** b − a along X (dx) or Y (dy), signed; or the straight distance (dist). */
+  | { kind: 'dx' | 'dy' | 'dist'; a: PtRef; b: PtRef; val: number };
+export type DimKind = NonNullable<Dim['kind']>;
+
+export const dimKind = (d: Dim): DimKind => d.kind ?? 'len';
+/** mm left over after solving above which constraints are said to fight. */
+export const CONFLICT = 0.02;
+const EPS_AXIS = 1e-6;
+const ORIGIN: SketchPt = [0, 0, 0];
+
+/** Number of edges of a loop of n points (a 2-point loop is one segment). */
+export const edgeCount = (n: number) => (n < 2 ? 0 : n === 2 ? 1 : n);
+const edgePts = (e: EdgeRef, n: number): [PtRef, PtRef] => [
+  { loop: e.loop, pt: e.edge },
+  { loop: e.loop, pt: (e.edge + 1) % n },
+];
+
+/** Every point a constraint reads (edge ends included); origin excluded. */
+export function dimPts(d: Dim, loops: Loop[]): PtRef[] {
+  const n = (l: number) => loops[l]?.length ?? 0;
+  switch (d.kind) {
+    case undefined:
+    case 'len':
+    case 'h':
+    case 'v':
+      return edgePts(d, n(d.loop));
+    case 'angle': {
+      const m = n(d.loop);
+      return [{ loop: d.loop, pt: (d.pt + m - 1) % m }, { loop: d.loop, pt: d.pt }, { loop: d.loop, pt: (d.pt + 1) % m }];
+    }
+    case 'par':
+    case 'perp':
+    case 'eq':
+      return [...edgePts(d.a, n(d.a.loop)), ...edgePts(d.b, n(d.b.loop))];
+    default:
+      return [d.a, d.b].filter((r) => r.loop >= 0);
+  }
 }
 
-type PtRef = { loop: number; pt: number };
-const EPS_AXIS = 1e-6;
+/** Loops a constraint ties together. */
+export const dimLoops = (d: Dim, loops: Loop[]) => [...new Set(dimPts(d, loops).map((r) => r.loop))];
+
+/** Does the constraint point at things that exist? */
+export function dimValid(d: Dim, loops: Loop[]): boolean {
+  const okEdge = (e: EdgeRef) => Number.isInteger(e?.loop) && Number.isInteger(e?.edge) && e.edge >= 0 && e.edge < edgeCount(loops[e.loop]?.length ?? 0);
+  const okPt = (r: PtRef) => r && ((r.loop === -1 && r.pt === 0) || (Number.isInteger(r.pt) && r.pt >= 0 && r.pt < (loops[r.loop]?.length ?? 0)));
+  const fin = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+  switch (d?.kind) {
+    case undefined:
+    case 'len':
+      return okEdge(d) && fin(d.len) && d.len > 0;
+    case 'h':
+    case 'v':
+      return okEdge(d);
+    case 'angle':
+      return (loops[d.loop]?.length ?? 0) >= 3 && okPt(d) && fin(d.deg) && d.deg > 0 && d.deg < 360;
+    case 'par':
+    case 'perp':
+    case 'eq':
+      return okEdge(d.a) && okEdge(d.b) && !(d.a.loop === d.b.loop && d.a.edge === d.b.edge);
+    case 'dx':
+    case 'dy':
+    case 'dist':
+      return okPt(d.a) && okPt(d.b) && !(d.a.loop === d.b.loop && d.a.pt === d.b.pt) && fin(d.val) && (d.kind !== 'dist' || d.val > 0);
+    default:
+      return false;
+  }
+}
+
+/** Same target (so a new one replaces the old): kind plus what it points at. */
+export function dimKey(d: Dim): string {
+  const e = (r: EdgeRef) => `${r.loop}.${r.edge}`;
+  const p = (r: PtRef) => `${r.loop}.${r.pt}`;
+  switch (d.kind) {
+    case undefined:
+    case 'len':
+      return `len:${e(d)}`;
+    case 'h':
+    case 'v':
+      return `hv:${e(d)}`; // horizontal replaces vertical and back
+    case 'angle':
+      return `angle:${p(d)}`;
+    case 'par':
+    case 'perp':
+    case 'eq':
+      return `${d.kind === 'eq' ? 'eq' : 'dir'}:${[e(d.a), e(d.b)].sort().join('|')}`;
+    default:
+      return `${d.kind}:${[p(d.a), p(d.b)].sort().join('|')}`;
+  }
+}
 
 /**
  * Edges that are exactly horizontal / vertical now; a solve keeps them so
@@ -164,8 +260,7 @@ export function axisEdges(loops: Loop[], skip?: PtRef) {
   const out: { loop: number; a: number; b: number; axis: 'h' | 'v' }[] = [];
   loops.forEach((lp, l) => {
     const n = lp.length;
-    if (n < 2) return;
-    for (let i = 0; i < (n === 2 ? 1 : n); i++) {
+    for (let i = 0; i < edgeCount(n); i++) {
       const j = (i + 1) % n;
       if (skip && skip.loop === l && (skip.pt === i || skip.pt === j)) continue;
       const [ax, ay] = lp[i], [bx, by] = lp[j];
@@ -176,76 +271,297 @@ export function axisEdges(loops: Loop[], skip?: PtRef) {
   });
   return out;
 }
+export type AxisEdge = ReturnType<typeof axisEdges>[number];
 
 export function edgeLength(lp: Loop, edge: number) {
   const a = lp[edge], b = lp[(edge + 1) % lp.length];
   return a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
 }
 
+const TAU = Math.PI * 2;
+/** Wrap to [−π, π). */
+const wrapPi = (a: number) => a - TAU * Math.floor((a + Math.PI) / TAU);
+/** Wrap to [−π/2, π/2) (a direction, either way along it). */
+const wrapHalf = (a: number) => a - Math.PI * Math.floor((a + Math.PI / 2) / Math.PI);
+const orientOf = (lp: Loop) => (loopArea(lp) >= 0 ? 1 : -1);
+
 /**
- * Move points as little as possible so every locked length holds and the
- * given edges stay horizontal / vertical; pinned points don't move. Iterative
- * projection (fine for sketches of tens of points). Returns the new loops and
- * the largest remaining error in mm (above ~0.01 means the dimensions fight).
+ * One constraint linearised: residual f (0 = satisfied), its gradient per
+ * point, and mm per unit of f (to report the error in mm).
  */
-export function solveSketch(loops: Loop[], dims: Dim[], pinned: PtRef[], axis: ReturnType<typeof axisEdges>) {
-  const P = loops.map((lp) => lp.map((p) => [p[0], p[1], p[2]] as SketchPt));
-  const w = loops.map((lp) => lp.map(() => 1));
-  for (const p of pinned) if (w[p.loop]?.[p.pt] !== undefined) w[p.loop][p.pt] = 0;
-  const valid = dims.filter((d) => P[d.loop] && P[d.loop].length >= 2 && d.edge < P[d.loop].length && d.len > 0);
-  let err = 0;
-  for (let it = 0; it < 2000; it++) {
-    err = 0;
-    for (const d of valid) {
-      const lp = P[d.loop], i = d.edge, j = (d.edge + 1) % lp.length;
-      const wa = w[d.loop][i], wb = w[d.loop][j];
-      const a = lp[i], b = lp[j];
-      let dx = b[0] - a[0], dy = b[1] - a[1];
-      let len = Math.hypot(dx, dy);
+type Term = { refs: PtRef[]; g: [number, number][]; f: number; mm: number };
+
+function term(d: Dim, P: SketchPt[][], orient: number[]): Term | null {
+  const at = (r: PtRef) => (r.loop < 0 ? ORIGIN : P[r.loop][r.pt]);
+  const n = (l: number) => P[l].length;
+  /** Angle of a vector and its gradient w.r.t. the vector's tip. */
+  const ang = (x: number, y: number) => {
+    const l2 = x * x + y * y;
+    return { a: Math.atan2(y, x), gx: -y / l2, gy: x / l2, len: Math.sqrt(l2) };
+  };
+  switch (d.kind) {
+    case undefined:
+    case 'len':
+    case 'h':
+    case 'v': {
+      const [ra, rb] = edgePts(d, n(d.loop));
+      const a = at(ra), b = at(rb);
+      if (d.kind === 'h') return { refs: [ra, rb], g: [[0, -1], [0, 1]], f: b[1] - a[1], mm: 1 };
+      if (d.kind === 'v') return { refs: [ra, rb], g: [[-1, 0], [1, 0]], f: b[0] - a[0], mm: 1 };
+      let dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       if (len < 1e-9) { dx = 1; dy = 0; len = 1e-9; }
-      const c = len - d.len;
-      err = Math.max(err, Math.abs(c));
-      if (wa + wb === 0) continue;
       const ux = dx / Math.max(len, 1e-9), uy = dy / Math.max(len, 1e-9);
-      a[0] += (ux * c * wa) / (wa + wb); a[1] += (uy * c * wa) / (wa + wb);
-      b[0] -= (ux * c * wb) / (wa + wb); b[1] -= (uy * c * wb) / (wa + wb);
+      return { refs: [ra, rb], g: [[-ux, -uy], [ux, uy]], f: len - (d as LenDim).len, mm: 1 };
     }
-    for (const e of axis) {
-      const lp = P[e.loop];
-      if (!lp?.[e.a] || !lp[e.b]) continue;
-      const k = e.axis === 'h' ? 1 : 0;
-      const wa = w[e.loop][e.a], wb = w[e.loop][e.b];
-      const c = lp[e.b][k] - lp[e.a][k];
-      err = Math.max(err, Math.abs(c));
-      if (wa + wb === 0) continue;
-      lp[e.a][k] += (c * wa) / (wa + wb);
-      lp[e.b][k] -= (c * wb) / (wa + wb);
+    case 'dist': {
+      const a = at(d.a), b = at(d.b);
+      let dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+      if (len < 1e-9) { dx = 1; dy = 0; len = 1e-9; }
+      const ux = dx / Math.max(len, 1e-9), uy = dy / Math.max(len, 1e-9);
+      return { refs: [d.a, d.b], g: [[-ux, -uy], [ux, uy]], f: len - d.val, mm: 1 };
+    }
+    case 'dx':
+    case 'dy': {
+      const k = d.kind === 'dx' ? 0 : 1;
+      const g: [number, number] = k === 0 ? [1, 0] : [0, 1];
+      return { refs: [d.a, d.b], g: [[-g[0], -g[1]], g], f: at(d.b)[k] - at(d.a)[k] - d.val, mm: 1 };
+    }
+    case 'angle': {
+      const m = n(d.loop);
+      const rA = { loop: d.loop, pt: (d.pt + m - 1) % m }, rC = { loop: d.loop, pt: d.pt }, rB = { loop: d.loop, pt: (d.pt + 1) % m };
+      const A = at(rA), B = at(rB), C = at(rC);
+      const ux = A[0] - C[0], uy = A[1] - C[1], vx = B[0] - C[0], vy = B[1] - C[1];
+      if (Math.hypot(ux, uy) < 1e-9 || Math.hypot(vx, vy) < 1e-9) return null;
+      const s = orient[d.loop];
+      const u = ang(ux, uy), v = ang(vx, vy);
+      // Inside angle of a counter-clockwise loop: from the next edge round to the previous one.
+      let cur = s * (u.a - v.a);
+      cur -= TAU * Math.floor(cur / TAU);
+      const gA: [number, number] = [s * u.gx, s * u.gy], gB: [number, number] = [-s * v.gx, -s * v.gy];
+      return { refs: [rA, rB, rC], g: [gA, gB, [-gA[0] - gB[0], -gA[1] - gB[1]]], f: wrapPi(cur - (d.deg * Math.PI) / 180), mm: (u.len + v.len) / 2 };
+    }
+    case 'par':
+    case 'perp': {
+      const [a0, a1] = edgePts(d.a, n(d.a.loop)), [b0, b1] = edgePts(d.b, n(d.b.loop));
+      const A0 = at(a0), A1 = at(a1), B0 = at(b0), B1 = at(b1);
+      const ax = A1[0] - A0[0], ay = A1[1] - A0[1], bx = B1[0] - B0[0], by = B1[1] - B0[1];
+      if (Math.hypot(ax, ay) < 1e-9 || Math.hypot(bx, by) < 1e-9) return null;
+      const u = ang(ax, ay), v = ang(bx, by);
+      const f = wrapHalf(u.a - v.a - (d.kind === 'perp' ? Math.PI / 2 : 0));
+      return {
+        refs: [a0, a1, b0, b1],
+        g: [[-u.gx, -u.gy], [u.gx, u.gy], [v.gx, v.gy], [-v.gx, -v.gy]],
+        f,
+        mm: (u.len + v.len) / 2,
+      };
+    }
+    case 'eq': {
+      const [a0, a1] = edgePts(d.a, n(d.a.loop)), [b0, b1] = edgePts(d.b, n(d.b.loop));
+      const A0 = at(a0), A1 = at(a1), B0 = at(b0), B1 = at(b1);
+      const ax = A1[0] - A0[0], ay = A1[1] - A0[1], bx = B1[0] - B0[0], by = B1[1] - B0[1];
+      const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+      if (la < 1e-9 || lb < 1e-9) return null;
+      return {
+        refs: [a0, a1, b0, b1],
+        g: [[-ax / la, -ay / la], [ax / la, ay / la], [bx / lb, by / lb], [-bx / lb, -by / lb]],
+        f: la - lb,
+        mm: 1,
+      };
+    }
+  }
+  return null;
+}
+
+/** How far (mm) a constraint is from holding now; null if it points at nothing. */
+export function dimResidual(d: Dim, loops: Loop[]): number | null {
+  if (!dimValid(d, loops)) return null;
+  const t = term(d, loops, loops.map(orientOf));
+  return t ? Math.abs(t.f) * t.mm : 0;
+}
+
+/** The constraint's measured value now: mm, degrees, signed mm for dx/dy; null for h/v/par/perp/eq. */
+export function dimMeasure(d: Dim, loops: Loop[]): number | null {
+  if (!dimValid({ ...d, ...valueOf(d, 1) } as Dim, loops)) return null;
+  const at = (r: PtRef) => (r.loop < 0 ? ORIGIN : loops[r.loop][r.pt]);
+  switch (d.kind) {
+    case undefined:
+    case 'len':
+      return edgeLength(loops[d.loop], d.edge);
+    case 'angle': {
+      const t = term({ ...d, deg: 180 }, loops, loops.map(orientOf));
+      return t ? ((t.f + Math.PI) * 180) / Math.PI : null;
+    }
+    case 'dx':
+      return at(d.b)[0] - at(d.a)[0];
+    case 'dy':
+      return at(d.b)[1] - at(d.a)[1];
+    case 'dist':
+      return Math.hypot(at(d.b)[0] - at(d.a)[0], at(d.b)[1] - at(d.a)[1]);
+    default:
+      return null;
+  }
+}
+/** A stand-in value, so dimValid can check refs of a constraint still being made. */
+function valueOf(d: Dim, v: number): Partial<Dim> {
+  switch (d.kind) {
+    case undefined:
+    case 'len':
+      return { len: v } as Partial<Dim>;
+    case 'angle':
+      return { deg: 90 } as Partial<Dim>;
+    case 'dx':
+    case 'dy':
+    case 'dist':
+      return { val: v } as Partial<Dim>;
+    default:
+      return {};
+  }
+}
+
+/** A pinned point (weight 0, default) or one that moves reluctantly (small weight). */
+export type Pin = PtRef & { w?: number };
+
+/**
+ * Move points as little as possible so every constraint holds and the given
+ * edges stay horizontal / vertical; pinned points don't move. Position-based
+ * projection (fine for sketches of tens of points). Returns the new loops and
+ * the largest remaining error in mm (above CONFLICT means constraints fight).
+ */
+export function solveSketch(loops: Loop[], dims: Dim[], pinned: Pin[], axis: AxisEdge[]) {
+  const P = loops.map((lp) => lp.map((p) => [p[0], p[1], p[2]] as SketchPt));
+  const W = loops.map((lp) => lp.map(() => 1));
+  for (const p of pinned) if (W[p.loop]?.[p.pt] !== undefined) W[p.loop][p.pt] = p.w ?? 0;
+  const orient = loops.map(orientOf);
+  const all: Dim[] = [
+    ...dims.filter((d) => dimValid(d, loops)),
+    ...axis.filter((e) => P[e.loop]?.[e.a] && P[e.loop][e.b] && (e.b === (e.a + 1) % P[e.loop].length)).map((e) => ({ kind: e.axis, loop: e.loop, edge: e.a }) as Dim),
+  ];
+  const wOf = (r: PtRef) => (r.loop < 0 ? 0 : W[r.loop][r.pt]);
+  const pt = (r: PtRef) => (r.loop < 0 ? null : P[r.loop][r.pt]);
+  let err = 0, last = Infinity;
+  for (let it = 0; it < 3000; it++) {
+    err = 0;
+    for (const d of all) {
+      const t = term(d, P, orient);
+      if (!t) continue;
+      err = Math.max(err, Math.abs(t.f) * t.mm);
+      // Merge repeated points (two edges sharing a corner) before projecting.
+      const refs: PtRef[] = [], g: [number, number][] = [];
+      t.refs.forEach((r, i) => {
+        const k = refs.findIndex((q) => q.loop === r.loop && q.pt === r.pt);
+        if (k < 0) { refs.push(r); g.push([t.g[i][0], t.g[i][1]]); }
+        else { g[k][0] += t.g[i][0]; g[k][1] += t.g[i][1]; }
+      });
+      let den = 0;
+      refs.forEach((r, i) => (den += wOf(r) * (g[i][0] ** 2 + g[i][1] ** 2)));
+      if (den < 1e-12) continue;
+      const lam = t.f / den;
+      refs.forEach((r, i) => {
+        const p = pt(r), w = wOf(r);
+        if (!p || !w) return;
+        p[0] -= lam * w * g[i][0];
+        p[1] -= lam * w * g[i][1];
+      });
     }
     if (err < 1e-6) break;
+    // Stuck (constraints that fight): stop rather than spin.
+    if (it % 100 === 99) {
+      if (err > last * 0.98) break;
+      last = err;
+    }
   }
   const r = (v: number) => Math.round(v * 1e4) / 1e4;
   return { loops: P.map((lp) => lp.map(([x, y, rr]) => [r(x), r(y), rr] as SketchPt)), err };
 }
 
-/* Keep dimensions pointing at the same edges when points come and go. */
+/** Loops linked to `start` through constraints (a hole dimensioned from the outline moves with it). */
+export function linkedLoops(dims: Dim[], loops: Loop[], start: number[]): Set<number> {
+  const seen = new Set(start.filter((l) => l >= 0));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const d of dims) {
+      const ls = dimLoops(d, loops);
+      if (ls.some((l) => seen.has(l)) && ls.some((l) => !seen.has(l))) {
+        ls.forEach((l) => seen.add(l));
+        grew = true;
+      }
+    }
+  }
+  return seen;
+}
+
+/* Keep constraints pointing at the same points / edges when points come and go. */
+
+type MapPt = (r: PtRef) => PtRef | null;
+type MapEdge = (r: EdgeRef) => EdgeRef | null;
+function mapDim(d: Dim, fp: MapPt, fe: MapEdge): Dim | null {
+  switch (d.kind) {
+    case undefined:
+    case 'len':
+    case 'h':
+    case 'v': {
+      const e = fe({ loop: d.loop, edge: d.edge });
+      return e && { ...d, loop: e.loop, edge: e.edge };
+    }
+    case 'angle': {
+      const p = fp({ loop: d.loop, pt: d.pt });
+      return p && { ...d, loop: p.loop, pt: p.pt };
+    }
+    case 'par':
+    case 'perp':
+    case 'eq': {
+      const a = fe(d.a), b = fe(d.b);
+      return a && b && { ...d, a, b };
+    }
+    default: {
+      const a = d.a.loop < 0 ? d.a : fp(d.a), b = d.b.loop < 0 ? d.b : fp(d.b);
+      return a && b && { ...d, a, b };
+    }
+  }
+}
+const mapDims = (dims: Dim[], fp: MapPt, fe: MapEdge) => dims.map((d) => mapDim(d, fp, fe)).filter((d): d is Dim => d !== null);
 
 /** A point was inserted at index `at` of `loop` (splitting edge at − 1). */
 export function dimsAfterInsert(dims: Dim[], loop: number, at: number, oldLen: number): Dim[] {
   const split = (at - 1 + oldLen) % Math.max(1, oldLen);
-  return dims
-    .filter((d) => !(d.loop === loop && d.edge === split))
-    .map((d) => (d.loop === loop && d.edge >= at ? { ...d, edge: d.edge + 1 } : d));
+  return mapDims(
+    dims,
+    (r) => (r.loop !== loop ? r : { loop, pt: r.pt >= at ? r.pt + 1 : r.pt }),
+    (r) => (r.loop !== loop ? r : r.edge === split ? null : { loop, edge: r.edge >= at ? r.edge + 1 : r.edge }),
+  );
 }
 
 /** Point `pt` of `loop` was removed (its two edges merge into one). */
 export function dimsAfterDelete(dims: Dim[], loop: number, pt: number, oldLen: number): Dim[] {
   const before = (pt - 1 + oldLen) % oldLen;
-  return dims
-    .filter((d) => !(d.loop === loop && (d.edge === pt || d.edge === before)))
-    .map((d) => (d.loop === loop && d.edge > pt ? { ...d, edge: d.edge - 1 } : d))
-    .filter((d) => d.loop !== loop || d.edge < oldLen - 1);
+  const edges = edgeCount(oldLen - 1);
+  return mapDims(
+    dims,
+    (r) => (r.loop !== loop ? r : r.pt === pt ? null : { loop, pt: r.pt > pt ? r.pt - 1 : r.pt }),
+    (r) => {
+      if (r.loop !== loop) return r;
+      if (r.edge === pt || r.edge === before) return null;
+      const e = r.edge > pt ? r.edge - 1 : r.edge;
+      return e < edges ? { loop, edge: e } : null;
+    },
+  );
 }
 
 export function dimsAfterLoopDelete(dims: Dim[], loop: number): Dim[] {
-  return dims.filter((d) => d.loop !== loop).map((d) => (d.loop > loop ? { ...d, loop: d.loop - 1 } : d));
+  const f = <T extends { loop: number }>(r: T): T | null => (r.loop === loop ? null : r.loop > loop ? { ...r, loop: r.loop - 1 } : r);
+  return mapDims(dims, f, f);
+}
+
+/** Drop constraints that no longer hold (or point at nothing) after a free edit. */
+export const keepSatisfied = (dims: Dim[], loops: Loop[]) =>
+  dims.filter((d) => {
+    const r = dimResidual(d, loops);
+    return r !== null && r <= CONFLICT;
+  });
+
+/** Validate constraints read from a saved project. */
+export function cleanDims(raw: unknown, loops: Loop[]): Dim[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((d): d is Dim => !!d && typeof d === 'object' && dimValid(d as Dim, loops));
 }
