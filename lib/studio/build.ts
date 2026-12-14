@@ -9,6 +9,7 @@
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import type { RawMesh, TextOptions, Values } from '../template';
 import { repairMesh } from '../mesh-repair';
+import { sketchSection } from './sketch';
 import type { Body, Project, Shape } from './types';
 
 export interface SceneDeps {
@@ -28,17 +29,29 @@ export interface SceneOut {
   /** Each body's shape in its own frame (one copy, before placement). */
   local: { bodyId: string; solid: Manifold }[];
   notes: string[];
+  /**
+   * For the body being sketched: outlines of everything before it where it
+   * meets the sketch plane, in sketch coordinates (to trace or snap to).
+   */
+  ref: [number, number][][];
 }
 
 // Shapes are cached as plain arrays (WASM objects are freed after each build).
 const cache = new Map<string, { vert: Float32Array; tri: Uint32Array }>();
 
-export function buildScene(project: Project, deps: SceneDeps): SceneOut {
+export function buildScene(project: Project, deps: SceneDeps, focus?: string | null): SceneOut {
   const { M } = deps;
-  const out: SceneOut = { parts: [], tools: [], local: [], notes: [] };
+  const out: SceneOut = { parts: [], tools: [], local: [], notes: [], ref: [] };
   let parts: SceneOut['parts'] = [];
 
   for (const b of project.bodies) {
+    if (b.id === focus && parts.length) {
+      try {
+        out.ref = planeOutline(M.Manifold.union(parts.map((p) => p.solid)), b);
+      } catch {
+        /* reference only */
+      }
+    }
     let local: Manifold;
     try {
       local = shapeSolid(b.shape, deps);
@@ -60,6 +73,19 @@ export function buildScene(project: Project, deps: SceneDeps): SceneOut {
   }
   out.parts = parts.filter((p) => !p.solid.isEmpty());
   return out;
+}
+
+/** Where a solid crosses a body's XY plane, in that body's own coordinates. */
+function planeOutline(solid: Manifold, b: Body): [number, number][][] {
+  const [rx, ry, rz] = b.rot;
+  let m = solid.translate([-b.pos[0], -b.pos[1], -b.pos[2]]).rotate([0, 0, -rz]).rotate([0, -ry, 0]).rotate([-rx, 0, 0]);
+  if (b.scale.every((v) => Math.abs(v) > 1e-6)) m = m.scale(b.scale.map((v) => 1 / v) as [number, number, number]);
+  // Just below the plane catches a face the sketch sits on; else just above.
+  for (const z of [-0.01, 0.01]) {
+    const polys = m.slice(z).toPolygons();
+    if (polys.length) return polys.map((poly) => poly.map(([x, y]) => [x, y] as [number, number]));
+  }
+  return [];
 }
 
 /** Pose one copy, then add pattern copies and the mirror image. */
@@ -116,6 +142,24 @@ export function shapeSolid(s: Shape, deps: SceneDeps): Manifold {
       const cs = deps.text(s.text, { size: pos(s.size, '字級') });
       if (cs.isEmpty()) throw new Error('沒有文字');
       return cs.extrude(pos(s.depth, '厚度'));
+    }
+    case 'sketch': {
+      const twist = s.mode === 'revolve' ? 0 : Number(s.twist) || 0;
+      const cs = sketchSection(M, s.loops, twist ? 1 : 0);
+      if (cs.isEmpty()) throw new Error('草圖是空的（點太少或線交錯）');
+      if (s.mode === 'revolve') {
+        const deg = Math.max(1, Math.min(360, Math.abs(s.angle) || 360));
+        const m = cs.revolve(96, deg);
+        if (m.isEmpty()) throw new Error('旋轉的草圖要畫在 Y 軸右邊（X > 0）');
+        return m;
+      }
+      const h = pos(s.h, '高度');
+      const taper = Number(s.taper);
+      const top = Number.isFinite(taper) ? Math.max(0, taper / 100) : 1;
+      let m = cs.extrude(h, twist ? Math.min(360, Math.max(16, Math.ceil(Math.abs(twist) / 1.5))) : 0, twist, [top, top]);
+      if (s.dir === 'down') m = m.mirror([0, 0, 1]); // the tapered end goes away from the face
+      else if (s.dir === 'both') m = m.translate([0, 0, -h / 2]);
+      return m;
     }
     case 'mesh': {
       const raw = deps.meshes[s.ref];

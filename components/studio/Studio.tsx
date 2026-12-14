@@ -13,7 +13,9 @@ import { safeFileName } from '@/lib/names';
 import { downloadBlob, toBinaryStl } from '@/lib/export/stl';
 import { to3mf } from '@/lib/export/threemf';
 import { useStudio } from '@/lib/studio/store';
-import { normalizeProject, OP_LABELS, SHAPE_LABELS, type Body, type Op, type ShapeKind } from '@/lib/studio/types';
+import { normalizeProject, OP_LABELS, SHAPE_LABELS, type Body, type Op, type ShapeKind, type Vec3 } from '@/lib/studio/types';
+import { rectLoop } from '@/lib/studio/sketch';
+import SketchEditor from './SketchEditor';
 import {
   COPY_SCHEMA,
   copyValues,
@@ -37,7 +39,7 @@ const StudioViewer = dynamic(() => import('./StudioViewer'), {
 type Printer = { id: string; name: string; bed: [number, number, number] };
 const PRINTER = (printers as Printer[])[0];
 
-const ADDABLE: ShapeKind[] = ['box', 'cylinder', 'cone', 'sphere', 'torus', 'text', 'mesh'];
+const ADDABLE: ShapeKind[] = ['box', 'cylinder', 'cone', 'sphere', 'torus', 'text', 'sketch', 'mesh'];
 // Templates that make sense as a building block (mesh-prep has its own file field).
 const TEMPLATE_CHOICES = templates.filter((t) => t.id !== 'mesh-prep');
 
@@ -57,6 +59,12 @@ export default function Studio() {
   const [fitKey, setFitKey] = useState(0);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [showMarks, setShowMarks] = useState(true);
+  const [sketching, setSketching] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [refOutline, setRefOutline] = useState<[number, number][][]>([]);
+  const sketchingRef = useRef(false);
+  sketchingRef.current = !!sketching || picking;
+  const sketchBody = project.bodies.find((b) => b.id === sketching && b.shape.kind === 'sketch') ?? null;
   const [print, setPrint] = useState<PrintSettings>(() => normalizePrint(readJson('p3d:print') ?? {}));
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -70,6 +78,7 @@ export default function Studio() {
           setLocal(r.local);
           setStats(r.stats);
           setNotes(r.notes);
+          setRefOutline(r.ref);
           setBuildId(r.buildId);
           setError(null);
         } else setError(r.error);
@@ -78,8 +87,20 @@ export default function Studio() {
   );
   useEffect(() => {
     setBusy(true);
-    build(project);
-  }, [project, build]);
+    build(project, sketching);
+  }, [project, build, sketching]);
+
+  // The sketched body was deleted (or undone away): close the editor.
+  useEffect(() => {
+    if (sketching && !sketchBody) setSketching(null);
+  }, [sketching, sketchBody]);
+  // The 3D view narrows while sketching: frame the model again.
+  const isSketching = !!sketchBody;
+  useEffect(() => {
+    // After the canvas has resized to its new width.
+    const t = setTimeout(() => setFitKey((n) => n + 1), 150);
+    return () => clearTimeout(t);
+  }, [isSketching]);
 
   useEffect(() => {
     if (!buildId || !parts.length) return;
@@ -102,6 +123,7 @@ export default function Studio() {
       if (el.closest('input, textarea, select, [contenteditable]')) return;
       const st = useStudio.getState();
       const k = e.key.toLowerCase();
+      if (k === 'escape' && !sketchingRef.current) setPicking(false);
       if ((e.ctrlKey || e.metaKey) && k === 'z') {
         e.preventDefault();
         if (e.shiftKey) st.redo();
@@ -113,6 +135,11 @@ export default function Studio() {
         e.preventDefault();
         if (st.selected) st.duplicate(st.selected);
       } else if (e.ctrlKey || e.metaKey || e.altKey) return;
+      // The sketch editor has its own keys (Delete removes a point, Esc closes).
+      else if (sketchingRef.current) {
+        if (k === 'escape') setPicking(false);
+        return;
+      }
       else if (k === 'w') st.setMode('translate');
       else if (k === 'e') st.setMode('rotate');
       else if (k === 'r') st.setMode('scale');
@@ -149,6 +176,24 @@ export default function Studio() {
     if (Number.isFinite(minZ)) s.update(b.id, { pos: [b.pos[0], b.pos[1], Math.round((b.pos[2] - minZ) * 1000) / 1000] });
   };
 
+  const addSketch = () => {
+    s.add('sketch');
+    setPicking(false);
+    setSketching(useStudio.getState().selected);
+  };
+  /** A face was clicked: a new sketch lies on it, its +Z along the face normal. */
+  const sketchOnFace = (point: Vec3, normal: Vec3) => {
+    setPicking(false);
+    const r = (x: number, k = 100) => Math.round(x * k) / k;
+    s.add('sketch', {
+      name: `面上草圖 ${project.bodies.filter((b) => b.shape.kind === 'sketch').length + 1}`,
+      pos: [r(point[0]), r(point[1]), r(point[2])],
+      rot: faceRotation(normal),
+      shape: { kind: 'sketch', loops: [rectLoop(20, 20)], mode: 'extrude', h: 5, dir: 'up', taper: 100, twist: 0, angle: 360 },
+    });
+    setSketching(useStudio.getState().selected);
+  };
+
   const exportProject = () =>
     downloadBlob(new Blob([JSON.stringify(project, null, 1)], { type: 'application/json' }), `${stamp()}.p3d.json`);
   const importProject = async (file: File | undefined) => {
@@ -164,7 +209,7 @@ export default function Studio() {
   };
 
   return (
-    <div className="editor studio">
+    <div className={`editor studio${sketchBody ? ' sketching' : ''}`}>
       <header className="topbar">
         <Link href="/" className="back">
           ← 模板庫
@@ -210,7 +255,7 @@ export default function Studio() {
           <h2>新增</h2>
           <div className="studio-add-grid">
             {ADDABLE.map((k) => (
-              <button key={k} type="button" className="secondary" onClick={() => s.add(k)}>
+              <button key={k} type="button" className="secondary" onClick={() => (k === 'sketch' ? addSketch() : s.add(k))}>
                 {SHAPE_LABELS[k]}
               </button>
             ))}
@@ -257,7 +302,7 @@ export default function Studio() {
           </ol>
         </section>
 
-        {body && <Inspector key={body.id} body={body} onDrop={() => dropToBed(body)} />}
+        {body && <Inspector key={body.id} body={body} onDrop={() => dropToBed(body)} onSketch={() => setSketching(body.id)} />}
 
         <PrintPanel
           parts={parts}
@@ -275,21 +320,41 @@ export default function Studio() {
       </aside>
 
       <main className="stage">
-        <StudioViewer
-          parts={parts}
-          tools={tools}
-          local={local}
-          bodies={project.bodies}
-          selected={selected}
-          onSelect={s.select}
-          onPlace={(id, place) => s.update(id, place)}
-          mode={s.mode}
-          snap={s.snap}
-          bed={PRINTER.bed}
-          overBed={overBed}
-          fitKey={fitKey}
-          marks={showMarks && analysis?.buildId === buildId ? analysis.parts : null}
-        />
+        <div className="studio-view">
+          <StudioViewer
+            parts={parts}
+            tools={tools}
+            local={local}
+            bodies={project.bodies}
+            selected={selected}
+            onSelect={s.select}
+            onPlace={(id, place) => s.update(id, place)}
+            mode={s.mode}
+            snap={s.snap}
+            bed={PRINTER.bed}
+            overBed={overBed}
+            fitKey={fitKey}
+            marks={showMarks && analysis?.buildId === buildId ? analysis.parts : null}
+            picking={picking}
+            onPickFace={sketchOnFace}
+            onPickCancel={() => setPicking(false)}
+          />
+        </div>
+
+        {sketchBody && sketchBody.shape.kind === 'sketch' && (
+          <SketchEditor
+            key={sketchBody.id}
+            name={sketchBody.name}
+            loops={sketchBody.shape.loops}
+            refs={refOutline}
+            revolve={sketchBody.shape.mode === 'revolve'}
+            onChange={(loops, key) => {
+              const b = useStudio.getState().project.bodies.find((x) => x.id === sketchBody.id);
+              if (b?.shape.kind === 'sketch') s.update(b.id, { shape: { ...b.shape, loops } }, key && `sketch:${key}`);
+            }}
+            onClose={() => setSketching(null)}
+          />
+        )}
 
         <div className="gizmo-bar" role="toolbar" aria-label="操作模式">
           {(
@@ -307,6 +372,16 @@ export default function Studio() {
             <input type="checkbox" checked={s.snap} onChange={(e) => s.setSnap(e.target.checked)} />
             <span>對齊（1 mm／15°）</span>
           </label>
+          <button
+            type="button"
+            className={picking ? 'on' : 'secondary'}
+            disabled={!parts.length || !!sketching}
+            onClick={() => setPicking((v) => !v)}
+            title="點模型上的一個平面，在那個面上畫草圖"
+          >
+            在面上畫草圖
+          </button>
+          {picking && <span className="pick-hint">點模型上的一個平面…（Esc 取消）</span>}
           <button type="button" className="secondary" onClick={() => setFitKey((n) => n + 1)} title="F">
             看全部
           </button>
@@ -364,7 +439,7 @@ export default function Studio() {
   );
 }
 
-function Inspector({ body, onDrop }: { body: Body; onDrop: () => void }) {
+function Inspector({ body, onDrop, onSketch }: { body: Body; onDrop: () => void; onSketch: () => void }) {
   const s = useStudio();
   const id = body.id;
   const shape = body.shape;
@@ -421,12 +496,21 @@ function Inspector({ body, onDrop }: { body: Body; onDrop: () => void }) {
           )}
         </>
       ) : (
-        <ParamPanel
-          idPrefix="shape-"
-          schema={SHAPE_SCHEMAS[shape.kind]}
-          values={shapeValues(shape)}
-          onChange={(k, v) => s.update(id, { shape: withShapeValue(shape, k, v) }, `shape:${k}`)}
-        />
+        <>
+          {shape.kind === 'sketch' && (
+            <div className="field">
+              <button type="button" onClick={onSketch}>
+                編輯草圖（{shape.loops.length} 個輪廓）
+              </button>
+            </div>
+          )}
+          <ParamPanel
+            idPrefix="shape-"
+            schema={SHAPE_SCHEMAS[shape.kind]}
+            values={shapeValues(shape)}
+            onChange={(k, v) => s.update(id, { shape: withShapeValue(shape, k, v) }, `shape:${k}`)}
+          />
+        </>
       )}
 
       <fieldset className="param-group">
@@ -453,6 +537,23 @@ function Inspector({ body, onDrop }: { body: Body; onDrop: () => void }) {
       </div>
     </section>
   );
+}
+
+/** Rotation (X, Y, Z degrees) putting a sketch's +Z along a face normal, its +Y as close to up as it gets. */
+function faceRotation(normal: Vec3): Vec3 {
+  const z = new THREE.Vector3(...normal.map((c) => Math.round(c * 1e5) / 1e5)).normalize();
+  let x: THREE.Vector3, y: THREE.Vector3;
+  if (Math.abs(z.z) > 0.999) {
+    x = new THREE.Vector3(1, 0, 0);
+    y = z.clone().cross(x).normalize();
+  } else {
+    const up = new THREE.Vector3(0, 0, 1);
+    y = up.sub(z.clone().multiplyScalar(z.z)).normalize();
+    x = y.clone().cross(z).normalize();
+  }
+  const e = new THREE.Euler().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z), 'ZYX');
+  const d = (r: number) => Math.round((r * 180) / Math.PI * 100) / 100 || 0;
+  return [d(e.x), d(e.y), d(e.z)];
 }
 
 function readJson<T>(key: string): T | null {

@@ -51,12 +51,13 @@ export interface SceneMesh {
   indices: Uint32Array;
 }
 export type SceneResult =
-  | { ok: true; buildId: number; parts: ScenePart[]; tools: SceneMesh[]; local: SceneMesh[]; stats: BuildStats; notes: string[] }
+  | { ok: true; buildId: number; parts: ScenePart[]; tools: SceneMesh[]; local: SceneMesh[]; stats: BuildStats; notes: string[]; ref: [number, number][][] }
   | { ok: false; error: string };
 
 export interface GeometryApi {
   /** Free-form design (lib/studio): parts stay where the bodies put them. */
-  buildScene(project: Project): Promise<SceneResult>;
+  /** focus: a body to report the sketch-plane outline for (see SceneOut.ref). */
+  buildScene(project: Project, focus?: string | null): Promise<SceneResult>;
   /** `cache: false` for batch builds, so they don't replace the mesh kept for analyze(). */
   build(templateId: string, values: Values, opts?: { cache?: boolean }): Promise<BuildResult>;
   /** Printability checks on the last cached build; null if a newer build replaced it. */

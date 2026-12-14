@@ -327,7 +327,7 @@ function meshArrays(solid: { getMesh(): { vertProperties: Float32Array; numProp:
   return { positions, indices: new Uint32Array(mesh.triVerts) };
 }
 
-async function buildScene(project: Project): Promise<SceneResult> {
+async function buildScene(project: Project, focus?: string | null): Promise<SceneResult> {
   const t0 = performance.now();
   const { M, track } = await loadManifold();
 
@@ -370,11 +370,13 @@ async function buildScene(project: Project): Promise<SceneResult> {
   const parts: ScenePart[] = [];
   const tools: SceneMesh[] = [];
   const local: SceneMesh[] = [];
+  let ref: [number, number][][] = [];
   let volume = 0, area = 0, triangles = 0;
   let error: string | null = null;
   const created = track(() => {
     try {
-      const out = evalScene(project, { M, text, meshes: meshesByRef, template });
+      const out = evalScene(project, { M, text, meshes: meshesByRef, template }, focus);
+      ref = out.ref;
       notes.push(...out.notes);
       for (const p of out.parts) {
         const status = p.solid.status();
@@ -418,6 +420,7 @@ async function buildScene(project: Project): Promise<SceneResult> {
     tools,
     local,
     notes,
+    ref,
     stats: {
       size: parts.length ? [max[0] - min[0], max[1] - min[1], max[2] - min[2]] : [0, 0, 0],
       volume,

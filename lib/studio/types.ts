@@ -7,6 +7,7 @@
  * (z = 0), so a new body sits on the bed and rotates about its base.
  */
 import type { Values } from '../template';
+import { rectLoop, type Loop } from './sketch';
 
 export type Vec3 = [number, number, number];
 export type Op = 'add' | 'cut' | 'intersect';
@@ -18,6 +19,19 @@ export type Shape =
   | { kind: 'sphere'; d: number }
   | { kind: 'torus'; D: number; d: number }
   | { kind: 'text'; text: string; size: number; depth: number }
+  | {
+      kind: 'sketch';
+      loops: Loop[];
+      mode: 'extrude' | 'revolve';
+      h: number;
+      /** Extrude along +Z, −Z (into the face it was drawn on) or both ways. */
+      dir: 'up' | 'down' | 'both';
+      /** Top size in % of the bottom (about the sketch origin). */
+      taper: number;
+      twist: number;
+      /** Revolve angle around the sketch's Y axis. */
+      angle: number;
+    }
   | { kind: 'mesh'; ref: string; repair: 'auto' | 'rebuild'; detail: number }
   | { kind: 'template'; templateId: string; values: Values };
 
@@ -57,6 +71,7 @@ export const SHAPE_LABELS: Record<ShapeKind, string> = {
   sphere: '球',
   torus: '圓環',
   text: '文字',
+  sketch: '草圖',
   mesh: '匯入模型',
   template: '模板',
 };
@@ -79,6 +94,8 @@ export function defaultShape(kind: ShapeKind): Shape {
       return { kind, D: 30, d: 6 };
     case 'text':
       return { kind, text: '你好', size: 10, depth: 2 };
+    case 'sketch':
+      return { kind, loops: [rectLoop(30, 20)], mode: 'extrude', h: 10, dir: 'up', taper: 100, twist: 0, angle: 360 };
     case 'mesh':
       return { kind, ref: '', repair: 'auto', detail: 160 };
     case 'template':
@@ -126,7 +143,7 @@ export function normalizeProject(x: unknown): Project | null {
       ...b,
       id: typeof b.id === 'string' ? b.id : base.id,
       op: b.op in OP_LABELS ? b.op : 'add',
-      shape: { ...defaultShape(b.shape.kind), ...b.shape } as Shape,
+      shape: cleanShape({ ...defaultShape(b.shape.kind), ...b.shape } as Shape),
       pos: vec(b.pos, [0, 0, 0]),
       rot: vec(b.rot, [0, 0, 0]),
       scale: vec(b.scale, [1, 1, 1]),
@@ -135,4 +152,17 @@ export function normalizeProject(x: unknown): Project | null {
     });
   }
   return { version: 1, bodies };
+}
+
+function cleanShape(s: Shape): Shape {
+  if (s.kind !== 'sketch') return s;
+  const loops = (Array.isArray(s.loops) ? s.loops : [])
+    .filter(Array.isArray)
+    .map((l) =>
+      l
+        .filter((p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+        .map((p) => [p[0], p[1], Number.isFinite(p[2]) && p[2] > 0 ? p[2] : 0] as Loop[number]),
+    )
+    .filter((l) => l.length > 0);
+  return { ...s, loops: loops.length ? loops : [rectLoop(30, 20)] };
 }

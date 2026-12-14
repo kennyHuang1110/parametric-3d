@@ -51,14 +51,14 @@ export function createBuilder(onResult: (r: BuildResult) => void) {
 /** Latest-wins queue for free-form design builds (same idea as createBuilder). */
 export function createSceneBuilder(onResult: (r: SceneResult) => void) {
   let running = false;
-  let pending: Project | null = null;
+  let pending: { project: Project; focus: string | null } | null = null;
   async function pump() {
     if (running || !pending) return;
     running = true;
     const job = pending;
     pending = null;
     try {
-      onResult(await getApi().buildScene(job));
+      onResult(await getApi().buildScene(job.project, job.focus));
     } catch (e) {
       onResult({ ok: false, error: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -66,8 +66,8 @@ export function createSceneBuilder(onResult: (r: SceneResult) => void) {
       void pump();
     }
   }
-  return (project: Project) => {
-    pending = project;
+  return (project: Project, focus: string | null = null) => {
+    pending = { project, focus };
     void pump();
   };
 }

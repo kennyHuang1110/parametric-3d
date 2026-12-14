@@ -26,6 +26,10 @@ interface Props {
   overBed: boolean;
   fitKey: number;
   marks: PartMarks[] | null;
+  /** Waiting for a click on a face to sketch on. */
+  picking: boolean;
+  onPickFace: (point: Vec3, normal: Vec3) => void;
+  onPickCancel: () => void;
 }
 
 const DEG = Math.PI / 180;
@@ -44,6 +48,7 @@ export default function StudioViewer(props: Props) {
       dpr={[1, 2]}
       gl={{ preserveDrawingBuffer: true }}
       onPointerMissed={() => {
+        if (props.picking) return props.onPickCancel();
         if (gizmo.current === Infinity || Date.now() - gizmo.current < 300) return;
         props.onSelect(null);
       }}
@@ -53,7 +58,7 @@ export default function StudioViewer(props: Props) {
   );
 }
 
-function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo }: Props & { gizmo: React.RefObject<number> }) {
+function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo, picking, onPickFace }: Props & { gizmo: React.RefObject<number> }) {
   const body = bodies.find((b) => b.id === selected) ?? null;
   const proxy = useRef<THREE.Group>(null);
   const shape = local.find((l) => l.bodyId === selected) ?? null;
@@ -69,6 +74,16 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
   }, [body]);
 
   const click = (id: string) => (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    if (picking) {
+      const n = e.face?.normal;
+      if (n) onPickFace([e.point.x, e.point.y, e.point.z], [n.x, n.y, n.z]);
+      return;
+    }
+    onSelect(id);
+  };
+  const ghostClick = (id: string) => (e: ThreeEvent<MouseEvent>) => {
+    if (picking) return; // let the click reach the face behind the ghost
     e.stopPropagation();
     onSelect(id);
   };
@@ -103,10 +118,10 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
           </group>
         ))}
       {tools.map((t, i) => (
-        <Ghost key={`${t.bodyId}-${i}`} mesh={t} selected={t.bodyId === selected} onClick={click(t.bodyId)} />
+        <Ghost key={`${t.bodyId}-${i}`} mesh={t} selected={t.bodyId === selected} onClick={ghostClick(t.bodyId)} />
       ))}
 
-      {body && shape && (
+      {body && shape && !picking && (
         <>
           <group ref={proxy}>
             <ProxyMesh mesh={shape} />
@@ -232,7 +247,10 @@ function Fit({ parts, fitKey }: { parts: ScenePart[]; fitKey: number }) {
     if (box.isEmpty()) box.set(new THREE.Vector3(-40, -40, 0), new THREE.Vector3(40, 40, 40));
     const target = box.getCenter(new THREE.Vector3());
     const radius = box.getSize(new THREE.Vector3()).length() / 2;
-    const dist = Math.max((radius / Math.sin(20 * DEG)) * 1.25, 80);
+    // Fit the narrower of the two fields of view (the view is narrow while sketching).
+    const aspect = (camera as THREE.PerspectiveCamera).aspect || 1;
+    const half = Math.min(20 * DEG, Math.atan(Math.tan(20 * DEG) * aspect));
+    const dist = Math.max((radius / Math.sin(half)) * 1.25, 80);
     camera.position.copy(target).addScaledVector(new THREE.Vector3(0.55, -0.75, 0.6).normalize(), dist);
     camera.lookAt(target);
     if (controls) {

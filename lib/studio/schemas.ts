@@ -18,6 +18,30 @@ export const SHAPE_SCHEMAS: Record<ShapeKind, ParamSchema> = {
     size: len('字級', 10, 1, 200),
     depth: len('厚度', 2, 0.2, 100),
   },
+  sketch: {
+    mode: p.select({
+      label: '做法', default: 'extrude',
+      options: [
+        { value: 'extrude', label: '擠出（拉高）' },
+        { value: 'revolve', label: '旋轉（繞 Y 軸轉一圈）' },
+      ],
+      help: '旋轉：草圖 Y 軸變成立起來的軸，只用 X > 0 那一半，適合做杯子、花瓶、把手。',
+    }),
+    h: { ...len('高度', 10, 0.2, 500), visibleIf: (v) => v.mode !== 'revolve' },
+    dir: p.select({
+      label: '方向', default: 'up',
+      options: [
+        { value: 'up', label: '往外（+Z）' },
+        { value: 'down', label: '往內（−Z）' },
+        { value: 'both', label: '兩邊各一半' },
+      ],
+      visibleIf: (v) => v.mode !== 'revolve',
+      help: '在面上畫的草圖，挖洞時選「往內」。',
+    }),
+    taper: p.number({ label: '頂端大小', unit: '%', min: 0, max: 400, step: 1, default: 100, visibleIf: (v) => v.mode !== 'revolve', help: '小於 100 會越往上越小（以草圖原點為中心縮）。' }),
+    twist: p.number({ label: '扭轉', unit: '°', min: -720, max: 720, step: 5, default: 0, visibleIf: (v) => v.mode !== 'revolve' }),
+    angle: p.number({ label: '旋轉角度', unit: '°', min: 1, max: 360, step: 1, default: 360, visibleIf: (v) => v.mode === 'revolve' }),
+  },
   mesh: {
     ref: p.mesh({ label: '模型檔', help: '檔案只存在這個瀏覽器裡。' }),
     repair: p.select({
