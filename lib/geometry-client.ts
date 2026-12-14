@@ -2,7 +2,8 @@
 
 import * as Comlink from 'comlink';
 import type { CheckOptions } from './analysis';
-import type { AnalysisResult, BuildResult, GeometryApi } from './geometry-types';
+import type { AnalysisResult, BuildResult, GeometryApi, SceneResult } from './geometry-types';
+import type { Project } from './studio/types';
 import type { Values } from './template';
 
 let api: Comlink.Remote<GeometryApi> | null = null;
@@ -43,6 +44,30 @@ export function createBuilder(onResult: (r: BuildResult) => void) {
 
   return (id: string, values: Values) => {
     pending = { id, values };
+    void pump();
+  };
+}
+
+/** Latest-wins queue for free-form design builds (same idea as createBuilder). */
+export function createSceneBuilder(onResult: (r: SceneResult) => void) {
+  let running = false;
+  let pending: Project | null = null;
+  async function pump() {
+    if (running || !pending) return;
+    running = true;
+    const job = pending;
+    pending = null;
+    try {
+      onResult(await getApi().buildScene(job));
+    } catch (e) {
+      onResult({ ok: false, error: e instanceof Error ? e.message : String(e) });
+    } finally {
+      running = false;
+      void pump();
+    }
+  }
+  return (project: Project) => {
+    pending = project;
     void pump();
   };
 }

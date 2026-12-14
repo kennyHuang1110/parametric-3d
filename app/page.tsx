@@ -19,6 +19,9 @@ export default async function Home() {
       <header className="library-head">
         <h1>模板庫</h1>
         <p>選一個模板，調參數，匯出 STL / 3MF 送去切片。</p>
+        <Link href="/studio" className="studio-link">
+          自由設計：自己組合形狀、匯入模型、挖洞、排列 →
+        </Link>
       </header>
       <ul className="cards">
         {cards.map(({ t, thumb, presets }) => (

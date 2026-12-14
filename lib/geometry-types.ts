@@ -1,5 +1,6 @@
 import type { CheckOptions, PartAnalysis } from './analysis';
 import type { Values } from './template';
+import type { Op, Project } from './studio/types';
 
 export interface MeshPart {
   name: string;
@@ -38,7 +39,24 @@ export interface AnalysisResult {
   ms: number;
 }
 
+/** Free-form design build: parts carry the body they came from. */
+export interface ScenePart extends MeshPart {
+  bodyId: string;
+}
+/** A body's mesh without volume stats: cut/intersect ghosts and gizmo proxies. */
+export interface SceneMesh {
+  bodyId: string;
+  op?: Op;
+  positions: Float32Array;
+  indices: Uint32Array;
+}
+export type SceneResult =
+  | { ok: true; buildId: number; parts: ScenePart[]; tools: SceneMesh[]; local: SceneMesh[]; stats: BuildStats; notes: string[] }
+  | { ok: false; error: string };
+
 export interface GeometryApi {
+  /** Free-form design (lib/studio): parts stay where the bodies put them. */
+  buildScene(project: Project): Promise<SceneResult>;
   /** `cache: false` for batch builds, so they don't replace the mesh kept for analyze(). */
   build(templateId: string, values: Values, opts?: { cache?: boolean }): Promise<BuildResult>;
   /** Printability checks on the last cached build; null if a newer build replaced it. */

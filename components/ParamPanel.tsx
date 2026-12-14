@@ -9,9 +9,11 @@ interface ParamPanelProps {
   schema: ParamSchema;
   values: Values;
   onChange: (key: string, value: ParamValue) => void;
+  /** Prefix for input ids, when more than one panel is on the page. */
+  idPrefix?: string;
 }
 
-export default function ParamPanel({ schema, values, onChange }: ParamPanelProps) {
+export default function ParamPanel({ schema, values, onChange, idPrefix = '' }: ParamPanelProps) {
   // Group params, keeping the order they were declared in.
   const groups = new Map<string, [string, ParamDef][]>();
   for (const entry of Object.entries(schema)) {
@@ -28,7 +30,7 @@ export default function ParamPanel({ schema, values, onChange }: ParamPanelProps
         <fieldset key={group} className="param-group">
           <legend>{group}</legend>
           {entries.map(([key, def]) => (
-            <Field key={key} id={key} def={def} value={values[key]} onChange={(v) => onChange(key, v)} />
+            <Field key={key} id={idPrefix + key} def={def} value={values[key]} onChange={(v) => onChange(key, v)} />
           ))}
         </fieldset>
       ))}

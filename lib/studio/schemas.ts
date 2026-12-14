@@ -1,0 +1,135 @@
+/*
+ * Body fields as ordinary param schemas, so the inspector reuses ParamPanel
+ * (number fields, sliders, selects, the model-file field).
+ */
+import { p, type ParamSchema, type Values } from '../template';
+import type { Body, Pattern, Shape, ShapeKind, Vec3 } from './types';
+
+const len = (label: string, def: number, min = 0.2, max = 320) => p.number({ label, unit: 'mm', min, max, step: 0.5, default: def });
+
+export const SHAPE_SCHEMAS: Record<ShapeKind, ParamSchema> = {
+  box: { w: len('寬（X）', 30), d: len('深（Y）', 20), h: len('高（Z）', 10), r: p.number({ label: '直角圓角', unit: 'mm', min: 0, max: 100, step: 0.5, default: 0, help: '四個直立邊的圓角。' }) },
+  cylinder: { d: len('直徑', 20), h: len('高', 20), sides: p.integer({ label: '邊數', min: 3, max: 256, default: 64, help: '3 = 三角柱、6 = 六角柱，越多越圓。' }) },
+  cone: { d1: len('底部直徑', 20, 0), d2: len('頂部直徑', 0, 0), h: len('高', 20) },
+  sphere: { d: len('直徑', 20) },
+  torus: { D: len('外徑', 30), d: len('粗細', 6) },
+  text: {
+    text: p.text({ label: '文字', default: '你好', maxLength: 40 }),
+    size: len('字級', 10, 1, 200),
+    depth: len('厚度', 2, 0.2, 100),
+  },
+  mesh: {
+    ref: p.mesh({ label: '模型檔', help: '檔案只存在這個瀏覽器裡。' }),
+    repair: p.select({
+      label: '修復', default: 'auto',
+      options: [
+        { value: 'auto', label: '自動' },
+        { value: 'rebuild', label: '一律重建' },
+      ],
+    }),
+    detail: p.integer({ label: '重建細緻度', min: 60, max: 320, default: 160 }),
+  },
+  template: {},
+};
+
+export function shapeValues(s: Shape): Values {
+  const { kind: _kind, ...rest } = s as Shape & { values?: Values };
+  void _kind;
+  return rest as unknown as Values;
+}
+
+export function withShapeValue(s: Shape, key: string, value: unknown): Shape {
+  return { ...s, [key]: value } as Shape;
+}
+
+/* ---------- Placement ---------- */
+
+const coord = (label: string) => p.number({ label, unit: 'mm', min: -500, max: 500, step: 0.5, default: 0 });
+const angle = (label: string) => p.number({ label, unit: '°', min: -180, max: 180, step: 1, default: 0 });
+const pct = (label: string) => p.number({ label, unit: '%', min: 1, max: 2000, step: 1, default: 100 });
+
+export const PLACE_SCHEMA: ParamSchema = {
+  px: coord('X'),
+  py: coord('Y'),
+  pz: coord('Z'),
+  rx: angle('繞 X 轉'),
+  ry: angle('繞 Y 轉'),
+  rz: angle('繞 Z 轉'),
+  sx: pct('X 縮放'),
+  sy: pct('Y 縮放'),
+  sz: pct('Z 縮放'),
+};
+
+export function placeValues(b: Body): Values {
+  return {
+    px: b.pos[0], py: b.pos[1], pz: b.pos[2],
+    rx: b.rot[0], ry: b.rot[1], rz: b.rot[2],
+    sx: b.scale[0] * 100, sy: b.scale[1] * 100, sz: b.scale[2] * 100,
+  };
+}
+
+export function withPlaceValue(b: Body, key: string, value: number): Partial<Body> {
+  const axis = { x: 0, y: 1, z: 2 }[key[1] as 'x' | 'y' | 'z'];
+  const set = (v: Vec3, x: number): Vec3 => v.map((c, i) => (i === axis ? x : c)) as Vec3;
+  if (key[0] === 'p') return { pos: set(b.pos, value) };
+  if (key[0] === 'r') return { rot: set(b.rot, value) };
+  return { scale: set(b.scale, value / 100) };
+}
+
+/* ---------- Pattern & mirror ---------- */
+
+export const COPY_SCHEMA: ParamSchema = {
+  mirror: p.select({
+    label: '鏡像', default: 'none',
+    options: [
+      { value: 'none', label: '不鏡像' },
+      { value: 'x', label: '對 YZ 平面（左右）' },
+      { value: 'y', label: '對 XZ 平面（前後）' },
+      { value: 'z', label: '對 XY 平面（上下）' },
+    ],
+    help: '以原點為中心，多加一份鏡像。',
+  }),
+  pattern: p.select({
+    label: '陣列', default: 'none',
+    options: [
+      { value: 'none', label: '不排列' },
+      { value: 'linear', label: '直線排列' },
+      { value: 'circular', label: '環形排列（繞 Z 軸）' },
+    ],
+  }),
+  n: p.integer({ label: '數量', min: 2, max: 100, default: 3, visibleIf: (v) => v.pattern !== 'none' }),
+  dx: { ...coord('每份間隔 X'), default: 20, visibleIf: (v) => v.pattern === 'linear' },
+  dy: { ...coord('每份間隔 Y'), visibleIf: (v) => v.pattern === 'linear' },
+  dz: { ...coord('每份間隔 Z'), visibleIf: (v) => v.pattern === 'linear' },
+  angle: p.number({ label: '總角度', unit: '°', min: -360, max: 360, step: 1, default: 360, visibleIf: (v) => v.pattern === 'circular', help: '360 = 平均繞一圈。' }),
+  cx: { ...coord('中心 X'), visibleIf: (v) => v.pattern === 'circular' },
+  cy: { ...coord('中心 Y'), visibleIf: (v) => v.pattern === 'circular' },
+};
+
+export function copyValues(b: Body): Values {
+  const pt = b.pattern;
+  return {
+    mirror: b.mirror,
+    pattern: pt.kind,
+    n: pt.kind === 'none' ? 3 : pt.n,
+    dx: pt.kind === 'linear' ? pt.step[0] : 20,
+    dy: pt.kind === 'linear' ? pt.step[1] : 0,
+    dz: pt.kind === 'linear' ? pt.step[2] : 0,
+    angle: pt.kind === 'circular' ? pt.angle : 360,
+    cx: pt.kind === 'circular' ? pt.center[0] : 0,
+    cy: pt.kind === 'circular' ? pt.center[1] : 0,
+  };
+}
+
+export function withCopyValue(b: Body, key: string, value: unknown): Partial<Body> {
+  if (key === 'mirror') return { mirror: value as Body['mirror'] };
+  const v = { ...copyValues(b), [key]: value } as Record<string, number | string>;
+  const n = Number(v.n);
+  const pattern: Pattern =
+    v.pattern === 'linear'
+      ? { kind: 'linear', n, step: [Number(v.dx), Number(v.dy), Number(v.dz)] }
+      : v.pattern === 'circular'
+        ? { kind: 'circular', n, angle: Number(v.angle), center: [Number(v.cx), Number(v.cy)] }
+        : { kind: 'none' };
+  return { pattern };
+}

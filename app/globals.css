@@ -191,3 +191,34 @@ button.link.danger { color: var(--error); }
 .error-text { color: var(--error); }
 .check.note .check-icon { background: rgba(255, 216, 77, 0.16); color: #ffd84d; font-style: italic; }
 .check.note { color: var(--muted); }
+
+/* ---------- Free-form design (studio) ---------- */
+.studio .sidebar h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted); }
+.studio .sidebar section { margin-bottom: 18px; }
+.studio-top-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.studio-top-actions button { padding: 5px 10px; font-size: 13px; }
+.studio-add-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
+.studio-add-grid button { padding: 6px 4px; font-size: 13px; }
+.studio-add select { width: 100%; }
+.studio-tree ol { list-style: none; margin: 0; padding: 0; }
+.studio-tree li { display: flex; align-items: center; gap: 2px; border-radius: 6px; }
+.studio-tree li.active { background: var(--panel-2); outline: 1px solid var(--accent); }
+.studio-tree li.hidden-body .tree-name { opacity: 0.45; text-decoration: line-through; }
+.studio-tree .tree-main { flex: 1; display: flex; align-items: center; gap: 8px; background: none; color: var(--text); padding: 6px 6px; text-align: left; min-width: 0; }
+.studio-tree .tree-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-tree .swatch { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); flex: none; }
+.studio-tree .op { font-size: 11px; padding: 1px 6px; border-radius: 999px; flex: none; }
+.op-add { background: rgba(110, 200, 140, 0.18); color: #a8e6bd; }
+.op-cut { background: rgba(255, 107, 107, 0.18); color: #ffb3b3; }
+.op-intersect { background: rgba(110, 168, 254, 0.18); color: #b9d3ff; }
+.studio-inspector { padding-top: 12px; border-top: 1px solid var(--line); }
+.studio-inspector input[type='text'] { width: 100%; margin-top: 4px; }
+.studio-inspector .label { display: block; margin-bottom: 4px; }
+.segmented { display: flex; gap: 4px; }
+.segmented button { flex: 1; padding: 5px 4px; font-size: 13px; }
+.gizmo-bar { position: absolute; top: 12px; left: 12px; display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: rgba(31, 34, 40, 0.88); border: 1px solid var(--line); border-radius: 8px; flex-wrap: wrap; max-width: calc(100% - 24px); }
+.gizmo-bar button { padding: 4px 10px; font-size: 13px; }
+.gizmo-bar .field-check { margin: 0 4px; }
+.studio .banner { top: 60px; }
+.muted { color: var(--muted); font-size: 13px; }
+.library-head .studio-link { display: inline-block; margin-top: -12px; margin-bottom: 20px; }

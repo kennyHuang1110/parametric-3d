@@ -1,0 +1,145 @@
+/*
+ * Evaluate a project into solids. Pure: the caller supplies Manifold, text,
+ * imported meshes and template builds, so this runs in the worker and in tests.
+ *
+ * Timeline semantics: bodies apply in order. An added body takes its overlap
+ * away from earlier parts (so parts stay disjoint and keep their own colour);
+ * a cut or intersect body applies to every part before it.
+ */
+import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
+import type { RawMesh, TextOptions, Values } from '../template';
+import { repairMesh } from '../mesh-repair';
+import type { Body, Project, Shape } from './types';
+
+export interface SceneDeps {
+  M: ManifoldToplevel;
+  text: (s: string, o: TextOptions) => CrossSection;
+  /** Imported meshes by their param value ("mesh:<hash>/<name>"). */
+  meshes: Record<string, RawMesh>;
+  /** A template's parts unioned, or throws. */
+  template: (id: string, values: Values) => Manifold;
+}
+
+export interface SceneOut {
+  /** Final, disjoint added parts. */
+  parts: { bodyId: string; name: string; color: string; solid: Manifold }[];
+  /** Placed cut / intersect bodies, to draw as ghosts. */
+  tools: { bodyId: string; name: string; op: 'cut' | 'intersect'; solid: Manifold }[];
+  /** Each body's shape in its own frame (one copy, before placement). */
+  local: { bodyId: string; solid: Manifold }[];
+  notes: string[];
+}
+
+// Shapes are cached as plain arrays (WASM objects are freed after each build).
+const cache = new Map<string, { vert: Float32Array; tri: Uint32Array }>();
+
+export function buildScene(project: Project, deps: SceneDeps): SceneOut {
+  const { M } = deps;
+  const out: SceneOut = { parts: [], tools: [], local: [], notes: [] };
+  let parts: SceneOut['parts'] = [];
+
+  for (const b of project.bodies) {
+    let local: Manifold;
+    try {
+      local = shapeSolid(b.shape, deps);
+    } catch (e) {
+      out.notes.push(`「${b.name}」：${e instanceof Error ? e.message : String(e)}`);
+      continue;
+    }
+    out.local.push({ bodyId: b.id, solid: local });
+    if (b.hidden || local.isEmpty()) continue;
+    const solid = place(M, local, b);
+
+    if (b.op === 'add') {
+      parts = parts.map((p) => ({ ...p, solid: p.solid.subtract(solid) }));
+      parts.push({ bodyId: b.id, name: b.name, color: b.color, solid });
+    } else {
+      out.tools.push({ bodyId: b.id, name: b.name, op: b.op, solid });
+      parts = parts.map((p) => ({ ...p, solid: b.op === 'cut' ? p.solid.subtract(solid) : p.solid.intersect(solid) }));
+    }
+  }
+  out.parts = parts.filter((p) => !p.solid.isEmpty());
+  return out;
+}
+
+/** Pose one copy, then add pattern copies and the mirror image. */
+function place(M: ManifoldToplevel, local: Manifold, b: Body): Manifold {
+  const one = local.scale(b.scale).rotate(b.rot).translate(b.pos);
+  const copies = [one];
+  const p = b.pattern;
+  if (p.kind === 'linear') {
+    for (let k = 1; k < Math.max(1, Math.round(p.n)); k++) copies.push(one.translate([p.step[0] * k, p.step[1] * k, p.step[2] * k]));
+  } else if (p.kind === 'circular') {
+    const n = Math.max(1, Math.round(p.n));
+    // A full turn spreads n copies evenly; a partial arc puts the last at its end.
+    const full = Math.abs(Math.abs(p.angle) - 360) < 1e-6;
+    const stepDeg = n > 1 ? p.angle / (full ? n : n - 1) : 0;
+    const [cx, cy] = p.center;
+    for (let k = 1; k < n; k++) copies.push(one.translate([-cx, -cy, 0]).rotate([0, 0, stepDeg * k]).translate([cx, cy, 0]));
+  }
+  let all = copies.length > 1 ? M.Manifold.union(copies) : one;
+  if (b.mirror !== 'none') {
+    const normal: [number, number, number] = b.mirror === 'x' ? [1, 0, 0] : b.mirror === 'y' ? [0, 1, 0] : [0, 0, 1];
+    all = all.add(all.mirror(normal));
+  }
+  return all;
+}
+
+/** A shape in its own frame: footprint centred on the origin, bottom at z = 0. */
+export function shapeSolid(s: Shape, deps: SceneDeps): Manifold {
+  const { M } = deps;
+  const { Manifold, CrossSection } = M;
+  const pos = (v: number, what: string) => {
+    if (!(v > 0)) throw new Error(`${what}要大於 0`);
+    return v;
+  };
+  switch (s.kind) {
+    case 'box': {
+      const w = pos(s.w, '寬'), d = pos(s.d, '深'), h = pos(s.h, '高');
+      const r = Math.max(0, Math.min(s.r, w / 2 - 0.01, d / 2 - 0.01));
+      if (r <= 0) return Manifold.cube([w, d, h]).translate([-w / 2, -d / 2, 0]);
+      return CrossSection.square([w - 2 * r, d - 2 * r], true).offset(r, 'Round', 2, 48).extrude(h);
+    }
+    case 'cylinder':
+      return Manifold.cylinder(pos(s.h, '高'), pos(s.d, '直徑') / 2, s.d / 2, Math.max(3, Math.round(s.sides)));
+    case 'cone':
+      if (!(s.d1 > 0) && !(s.d2 > 0)) throw new Error('上下直徑至少一個要大於 0');
+      return Manifold.cylinder(pos(s.h, '高'), Math.max(0, s.d1) / 2, Math.max(0, s.d2) / 2, 64);
+    case 'sphere':
+      return Manifold.sphere(pos(s.d, '直徑') / 2, 64).translate([0, 0, s.d / 2]);
+    case 'torus': {
+      const d = pos(s.d, '粗細');
+      if (!(s.D > d)) throw new Error('外徑要大於粗細');
+      return CrossSection.circle(d / 2, 32).translate([(s.D - d) / 2, 0]).revolve(96).translate([0, 0, d / 2]);
+    }
+    case 'text': {
+      const cs = deps.text(s.text, { size: pos(s.size, '字級') });
+      if (cs.isEmpty()) throw new Error('沒有文字');
+      return cs.extrude(pos(s.depth, '厚度'));
+    }
+    case 'mesh': {
+      const raw = deps.meshes[s.ref];
+      if (!raw) throw new Error('還沒選模型檔');
+      return cached(M, `mesh|${raw.id}|${s.repair}|${s.detail}`, () => repairMesh(M, raw, s.repair, s.detail).solid);
+    }
+    case 'template':
+      return cached(M, `tpl|${s.templateId}|${JSON.stringify(s.values)}`, () => deps.template(s.templateId, s.values));
+  }
+}
+
+/** Cache a slow solid, re-centred (footprint on the origin, bottom at 0). */
+function cached(M: ManifoldToplevel, key: string, make: () => Manifold): Manifold {
+  let hit = cache.get(key);
+  if (!hit) {
+    let m = make();
+    const b = m.boundingBox();
+    m = m.translate([-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2, -b.min[2]]);
+    const g = m.getMesh();
+    const vert = new Float32Array((g.vertProperties.length / g.numProp) * 3);
+    for (let i = 0; i < vert.length / 3; i++) for (let k = 0; k < 3; k++) vert[i * 3 + k] = g.vertProperties[i * g.numProp + k];
+    hit = { vert, tri: g.triVerts.slice() };
+    cache.set(key, hit);
+    while (cache.size > 16) cache.delete(cache.keys().next().value!);
+  }
+  return M.Manifold.ofMesh(new M.Mesh({ numProp: 3, vertProperties: hit.vert, triVerts: hit.tri }));
+}

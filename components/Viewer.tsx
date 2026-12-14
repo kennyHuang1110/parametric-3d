@@ -22,7 +22,7 @@ interface ViewerProps {
 }
 
 /** Model space is Z-up (like slicers); three.js is Y-up. Rotate the model group. */
-const Z_UP: [number, number, number] = [-Math.PI / 2, 0, 0];
+export const Z_UP: [number, number, number] = [-Math.PI / 2, 0, 0];
 
 export default function Viewer({ parts, bed, size, fitKey, overBed, marks }: ViewerProps) {
   return (
@@ -80,7 +80,7 @@ function PartMesh({ part }: { part: MeshPart }) {
 }
 
 /** Selected triangles of a part, drawn just in front of the model surface. */
-function MarkMesh({ part, tris, color }: { part: MeshPart; tris: Uint32Array; color: string }) {
+export function MarkMesh({ part, tris, color }: { part: MeshPart; tris: Uint32Array; color: string }) {
   const geometry = useMemo(() => {
     if (tris.length === 0) return null;
     const { positions: P, indices: I } = part;
@@ -106,7 +106,7 @@ function MarkMesh({ part, tris, color }: { part: MeshPart; tris: Uint32Array; co
   );
 }
 
-function Bed({ bed, overBed }: { bed: [number, number, number]; overBed: boolean }) {
+export function Bed({ bed, overBed }: { bed: [number, number, number]; overBed: boolean }) {
   const [x, y] = bed;
   const outline = useMemo(() => {
     const hx = x / 2, hz = y / 2;

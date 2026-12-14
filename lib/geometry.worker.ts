@@ -11,7 +11,9 @@ import { getMesh } from './mesh-store';
 import { MeshImportError, parseMeshFile } from './mesh-import';
 import { parseMeshValue, type RawMesh } from './template';
 import { analyzeParts, type CheckOptions, type MeshLike } from './analysis';
-import type { AnalysisResult, BuildResult, GeometryApi, MeshPart } from './geometry-types';
+import { buildScene as evalScene } from './studio/build';
+import type { Project } from './studio/types';
+import type { AnalysisResult, BuildResult, GeometryApi, MeshPart, SceneMesh, ScenePart, SceneResult } from './geometry-types';
 
 type Deletable = { delete(): void; isDeleted?(): boolean };
 
@@ -311,5 +313,121 @@ async function analyze(buildId: number, opts: CheckOptions): Promise<AnalysisRes
   );
 }
 
-const api: GeometryApi = { build, analyze };
+/* ---------- Free-form design ---------- */
+
+function meshArrays(solid: { getMesh(): { vertProperties: Float32Array; numProp: number; triVerts: Uint32Array } }) {
+  const mesh = solid.getMesh();
+  const n = mesh.vertProperties.length / mesh.numProp;
+  const positions = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    positions[i * 3] = mesh.vertProperties[i * mesh.numProp];
+    positions[i * 3 + 1] = mesh.vertProperties[i * mesh.numProp + 1];
+    positions[i * 3 + 2] = mesh.vertProperties[i * mesh.numProp + 2];
+  }
+  return { positions, indices: new Uint32Array(mesh.triVerts) };
+}
+
+async function buildScene(project: Project): Promise<SceneResult> {
+  const t0 = performance.now();
+  const { M, track } = await loadManifold();
+
+  // Everything async first: fonts (text bodies, templates) and mesh files.
+  const loaded = new Map<string, Font>();
+  const meshesByRef: Record<string, RawMesh> = {};
+  const notes: string[] = [];
+  try {
+    const fontIds = new Set<string>([DEFAULT_FONT]);
+    for (const b of project.bodies) {
+      if (b.shape.kind === 'template') for (const f of getTemplate(b.shape.templateId)?.fonts ?? []) fontIds.add(f);
+    }
+    for (const id of fontIds) loaded.set(id, await loadFont(id));
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+  for (const b of project.bodies) {
+    if (b.shape.kind !== 'mesh' || !b.shape.ref || !parseMeshValue(b.shape.ref)) continue;
+    try {
+      meshesByRef[b.shape.ref] = await loadMesh(b.shape.ref);
+    } catch (e) {
+      notes.push(`「${b.name}」：${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  const text = (str: string, opts: TextOptions) => {
+    const font = loaded.get(opts.font ?? DEFAULT_FONT);
+    if (!font) throw new Error(`字型未載入：${opts.font}`);
+    return textToCrossSection(M, font, str, opts);
+  };
+  const template = (id: string, values: Values) => {
+    const t = getTemplate(id);
+    if (!t) throw new Error(`找不到模板：${id}`);
+    const v = normalizeValues(t.params, values);
+    const verdict = t.validate?.(v as never) ?? true;
+    if (verdict !== true) throw new Error(verdict);
+    const out = t.build({ v: v as never, M, text, images: {}, meshes: {} });
+    return M.Manifold.union(out.parts.map((p) => p.solid));
+  };
+
+  const parts: ScenePart[] = [];
+  const tools: SceneMesh[] = [];
+  const local: SceneMesh[] = [];
+  let volume = 0, area = 0, triangles = 0;
+  let error: string | null = null;
+  const created = track(() => {
+    try {
+      const out = evalScene(project, { M, text, meshes: meshesByRef, template });
+      notes.push(...out.notes);
+      for (const p of out.parts) {
+        const status = p.solid.status();
+        if (status !== 'NoError') throw new Error(`${p.name} 幾何錯誤：${status}`);
+        const part: ScenePart = {
+          bodyId: p.bodyId,
+          name: p.name,
+          color: p.color,
+          object: '模型',
+          ...meshArrays(p.solid),
+          volume: p.solid.volume(),
+          area: p.solid.surfaceArea(),
+        };
+        parts.push(part);
+        volume += part.volume;
+        area += part.area;
+        triangles += p.solid.numTri();
+      }
+      for (const t of out.tools) tools.push({ bodyId: t.bodyId, op: t.op, ...meshArrays(t.solid) });
+      for (const l of out.local) local.push({ bodyId: l.bodyId, ...meshArrays(l.solid) });
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+  });
+  freeAll(created);
+  if (error) return { ok: false, error };
+
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (const { positions } of parts)
+    for (let i = 0; i < positions.length; i += 3)
+      for (let a = 0; a < 3; a++) {
+        min[a] = Math.min(min[a], positions[i + a]);
+        max[a] = Math.max(max[a], positions[i + a]);
+      }
+  const buildId = nextBuildId++;
+  cached = { buildId, parts: parts.map((p) => ({ positions: p.positions.slice(), indices: p.indices.slice() })) };
+  const result: SceneResult = {
+    ok: true,
+    buildId,
+    parts,
+    tools,
+    local,
+    notes,
+    stats: {
+      size: parts.length ? [max[0] - min[0], max[1] - min[1], max[2] - min[2]] : [0, 0, 0],
+      volume,
+      area,
+      triangles,
+      ms: performance.now() - t0,
+    },
+  };
+  return Comlink.transfer(result, [...parts, ...tools, ...local].flatMap((p) => [p.positions.buffer, p.indices.buffer]));
+}
+
+const api: GeometryApi = { build, analyze, buildScene };
 Comlink.expose(api);
