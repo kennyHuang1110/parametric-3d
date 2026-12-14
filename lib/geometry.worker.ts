@@ -7,6 +7,9 @@ import { DEFAULT_FONT, FONTS } from './fonts';
 import { textToCrossSection } from './text';
 import { normalizeValues, type TextOptions, type Values } from './template';
 import type { GrayImage } from './image';
+import { getMesh } from './mesh-store';
+import { MeshImportError, parseMeshFile } from './mesh-import';
+import { parseMeshValue, type RawMesh } from './template';
 import { analyzeParts, type CheckOptions, type MeshLike } from './analysis';
 import type { AnalysisResult, BuildResult, GeometryApi, MeshPart } from './geometry-types';
 
@@ -138,6 +141,27 @@ function decodeImage(dataUrl: string) {
   return p;
 }
 
+/* ---------- Imported meshes ---------- */
+
+// Parsed files by hash; models can be large, so keep only a couple.
+const meshes = new Map<string, Promise<RawMesh>>();
+
+function loadMesh(value: string) {
+  const ref = parseMeshValue(value)!;
+  let p = meshes.get(ref.hash);
+  if (!p) {
+    p = (async () => {
+      const buf = await getMesh(ref.hash);
+      if (!buf) throw new MeshImportError(`找不到匯入的模型「${ref.name}」：它只存在當初上傳的那個瀏覽器，請重新選擇檔案`);
+      return parseMeshFile(ref.name, buf, ref.hash);
+    })();
+    p.catch(() => meshes.delete(ref.hash));
+    meshes.set(ref.hash, p);
+    while (meshes.size > 2) meshes.delete(meshes.keys().next().value!);
+  }
+  return p;
+}
+
 /* ---------- Build ---------- */
 
 let nextBuildId = 1;
@@ -174,6 +198,15 @@ async function build(templateId: string, input: Values, opts?: { cache?: boolean
     return { ok: false, error: '圖片無法解碼' };
   }
 
+  const loadedMeshes: Record<string, RawMesh> = {};
+  try {
+    for (const [key, def] of Object.entries(template.params)) {
+      if (def.type === 'mesh' && v[key]) loadedMeshes[key] = await loadMesh(v[key] as string);
+    }
+  } catch (e) {
+    return { ok: false, error: e instanceof MeshImportError ? e.message : `模型讀取失敗：${e instanceof Error ? e.message : String(e)}` };
+  }
+
   const verdict = template.validate?.(v as never) ?? true;
   if (verdict !== true) return { ok: false, error: verdict };
 
@@ -182,10 +215,12 @@ async function build(templateId: string, input: Values, opts?: { cache?: boolean
   let area = 0;
   let triangles = 0;
   let error: string | null = null;
+  let notes: string[] = [];
 
   const created = track(() => {
     try {
-      const out = template.build({ v: v as never, M, text, images: decoded });
+      const out = template.build({ v: v as never, M, text, images: decoded, meshes: loadedMeshes });
+      notes = out.notes ?? [];
       for (const part of out.parts) {
         const status = part.solid.status();
         if (status !== 'NoError') throw new Error(`${part.name} 幾何錯誤：${status}`);
@@ -250,6 +285,7 @@ async function build(templateId: string, input: Values, opts?: { cache?: boolean
     ok: true,
     buildId,
     parts,
+    notes,
     stats: {
       size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
       volume,

@@ -53,7 +53,18 @@ export interface ImageParam extends ParamBase {
   maxSize?: number;
 }
 
-export type ParamDef = NumberParam | BooleanParam | SelectParam | TextParam | ColorParam | ImageParam;
+/**
+ * An imported 3D model (STL / OBJ / GLB). The file itself is kept in the
+ * browser's IndexedDB (lib/mesh-store.ts); the value is a short reference
+ * "mesh:<sha256>/<file name>", so presets and localStorage stay small.
+ */
+export interface MeshParam extends ParamBase {
+  type: 'mesh';
+  /** Always '' (no model): templates fall back to a built-in sample. */
+  default: '';
+}
+
+export type ParamDef = NumberParam | BooleanParam | SelectParam | TextParam | ColorParam | ImageParam | MeshParam;
 export type ParamValue = number | boolean | string;
 export type ParamSchema = Record<string, ParamDef>;
 
@@ -70,6 +81,7 @@ export const p = {
   text: (d: Omit<TextParam, 'type'>): TextParam => ({ type: 'text', ...d }),
   color: (d: Omit<ColorParam, 'type'>): ColorParam => ({ type: 'color', ...d }),
   image: (d: Omit<ImageParam, 'type' | 'default'>): ImageParam => ({ type: 'image', default: '', ...d }),
+  mesh: (d: Omit<MeshParam, 'type' | 'default'>): MeshParam => ({ type: 'mesh', default: '', ...d }),
 };
 
 /* ---------- Template definition ---------- */
@@ -110,6 +122,19 @@ export interface BuildContext<S extends ParamSchema> {
   text: (str: string, opts: TextOptions) => CrossSection;
   /** Decoded image params by key (only those with an uploaded image). */
   images: Record<string, GrayImage>;
+  /** Parsed mesh params by key (only those with an imported model). */
+  meshes: Record<string, RawMesh>;
+}
+
+/** Triangle soup as read from a file: may be open, inverted or self-intersecting. */
+export interface RawMesh {
+  /** File name, for messages. */
+  name: string;
+  /** Content hash: same file, same id (for caching repaired results). */
+  id: string;
+  /** xyz triplets, vertices welded by exact position. */
+  positions: Float32Array;
+  indices: Uint32Array;
 }
 
 export interface Template<S extends ParamSchema = ParamSchema> {
@@ -122,7 +147,8 @@ export interface Template<S extends ParamSchema = ParamSchema> {
   /** Return true when valid, or an error message for the panel. */
   validate?: (v: ValuesOf<S>) => true | string;
   /** Must be pure: same values → same geometry. */
-  build: (ctx: BuildContext<S>) => { parts: Part[] };
+  /** notes: short remarks shown above the preview (e.g. "the model was rebuilt"). */
+  build: (ctx: BuildContext<S>) => { parts: Part[]; notes?: string[] };
 }
 
 export function defineTemplate<S extends ParamSchema>(t: Template<S>): Template<S> {
@@ -170,6 +196,9 @@ export function normalizeValues(schema: ParamSchema, input: Partial<Values>): Va
       case 'image':
         out[key] = typeof raw === 'string' && isImageValue(raw) ? raw : def.default;
         break;
+      case 'mesh':
+        out[key] = typeof raw === 'string' && parseMeshValue(raw) ? raw : def.default;
+        break;
     }
   }
   return out;
@@ -181,4 +210,10 @@ export type { CrossSection, Manifold };
 export const MAX_IMAGE_VALUE = 4 * 1024 * 1024;
 export function isImageValue(s: string) {
   return s.startsWith('data:image/png;base64,') && s.length <= MAX_IMAGE_VALUE;
+}
+
+/** Mesh params hold "mesh:<64 hex sha256>/<file name>". */
+export function parseMeshValue(s: string): { hash: string; name: string } | null {
+  const m = /^mesh:([0-9a-f]{64})\/(.{1,200})$/.exec(s);
+  return m ? { hash: m[1], name: m[2] } : null;
 }

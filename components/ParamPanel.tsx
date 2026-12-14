@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { isImageValue, type ImageParam, type NumberParam, type ParamDef, type ParamSchema, type ParamValue, type Values } from '@/lib/template';
+import { MAX_MESH_BYTES, putMesh } from '@/lib/mesh-store';
+import { MESH_EXTENSIONS } from '@/lib/mesh-import';
+import { isImageValue, parseMeshValue, type ImageParam, type MeshParam, type NumberParam, type ParamDef, type ParamSchema, type ParamValue, type Values } from '@/lib/template';
 
 interface ParamPanelProps {
   schema: ParamSchema;
@@ -108,7 +110,89 @@ function Field({
     return <ImageField inputId={inputId} def={def} value={String(value)} onChange={onChange} />;
   }
 
+  if (def.type === 'mesh') {
+    return <MeshField inputId={inputId} def={def} value={String(value)} onChange={onChange} />;
+  }
+
   return <NumberField inputId={inputId} def={def} value={Number(value)} onChange={onChange} />;
+}
+
+function MeshField({
+  inputId,
+  def,
+  value,
+  onChange,
+}: {
+  inputId: string;
+  def: MeshParam;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [over, setOver] = useState(false);
+  const ref = parseMeshValue(value);
+
+  const load = async (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    const ext = file.name.toLowerCase().slice(file.name.lastIndexOf('.'));
+    if (!MESH_EXTENSIONS.includes(ext)) return setError(`請選擇 ${MESH_EXTENSIONS.map((e) => e.slice(1).toUpperCase()).join('、')} 檔`);
+    if (file.size > MAX_MESH_BYTES) return setError(`檔案太大（上限 ${MAX_MESH_BYTES / 1024 / 1024} MB）`);
+    setBusy(true);
+    try {
+      onChange(await putMesh(file.name, await file.arrayBuffer()));
+    } catch (e) {
+      setError(e instanceof Error && e.message ? `無法儲存模型：${e.message}` : '無法儲存模型');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="field">
+      <label htmlFor={inputId}>{def.label}</label>
+      <div
+        className={`image-drop${over ? ' over' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setOver(false);
+          void load(e.dataTransfer.files[0]);
+        }}
+      >
+        <span>{busy ? '讀取中…' : ref ? ref.name : '把 STL／OBJ／GLB 拖到這裡；尚未匯入時顯示範例'}</span>
+      </div>
+      <div className="image-actions">
+        <button type="button" className="secondary" onClick={() => fileRef.current?.click()} disabled={busy}>
+          {ref ? '換一個…' : '選擇模型…'}
+        </button>
+        {ref && (
+          <button type="button" className="link danger" onClick={() => onChange('')}>
+            移除
+          </button>
+        )}
+        <input
+          ref={fileRef}
+          id={inputId}
+          type="file"
+          accept={MESH_EXTENSIONS.join(',')}
+          hidden
+          onChange={(e) => {
+            void load(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
+      </div>
+      {error && <small className="help error-text">{error}</small>}
+      {def.help && <small className="help">{def.help}</small>}
+    </div>
+  );
 }
 
 /**

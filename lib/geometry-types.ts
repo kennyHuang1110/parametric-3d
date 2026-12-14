@@ -28,7 +28,7 @@ export interface BuildStats {
 }
 
 export type BuildResult =
-  | { ok: true; buildId: number; parts: MeshPart[]; stats: BuildStats }
+  | { ok: true; buildId: number; parts: MeshPart[]; stats: BuildStats; notes: string[] }
   | { ok: false; error: string };
 
 export interface AnalysisResult {

@@ -68,6 +68,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   const [parts, setParts] = useState<MeshPart[]>([]);
   const [stats, setStats] = useState<BuildStats | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notes, setNotes] = useState<string[]>([]);
   const [fitKey, setFitKey] = useState(0);
   const firstResult = useRef(true);
   const [presets, setPresets] = useState<PresetInfo[]>([]);
@@ -152,6 +153,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
         if (r.ok) {
           setParts(r.parts);
           setStats(r.stats);
+          setNotes(r.notes);
           setBuildId(r.buildId);
           setError(null);
           if (firstResult.current) {
@@ -317,6 +319,11 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
         {error && (
           <div className="banner banner-error" role="alert">
             {error}（預覽顯示的是上一個有效結果）
+          </div>
+        )}
+        {!error && !overBed && notes.length > 0 && (
+          <div className="banner banner-info" role="status">
+            {notes.join('；')}
           </div>
         )}
         {!error && overBed && (

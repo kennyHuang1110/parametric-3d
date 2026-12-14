@@ -93,6 +93,7 @@ select, input[type='number'] {
 .viewer-loading { display: grid; place-items: center; height: 100%; color: var(--muted); }
 .banner { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; font-size: 13px; max-width: calc(100% - 32px); }
 .banner-error { background: rgba(255, 107, 107, 0.15); border: 1px solid var(--error); color: #ffd0d0; }
+.banner-info { background: rgba(110, 168, 254, 0.14); border: 1px solid rgba(110, 168, 254, 0.6); color: #d6e6ff; }
 .banner-warn { background: rgba(240, 185, 74, 0.15); border: 1px solid var(--warn); color: #ffe7b8; }
 
 .hud { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; pointer-events: none; }
