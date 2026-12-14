@@ -189,7 +189,7 @@ export default function Studio() {
       name: `面上草圖 ${project.bodies.filter((b) => b.shape.kind === 'sketch').length + 1}`,
       pos: [r(point[0]), r(point[1]), r(point[2])],
       rot: faceRotation(normal),
-      shape: { kind: 'sketch', loops: [rectLoop(20, 20)], mode: 'extrude', h: 5, dir: 'up', taper: 100, twist: 0, angle: 360 },
+      shape: { kind: 'sketch', loops: [rectLoop(20, 20)], dims: [], mode: 'extrude', h: 5, dir: 'up', taper: 100, twist: 0, angle: 360 },
     });
     setSketching(useStudio.getState().selected);
   };
@@ -345,12 +345,12 @@ export default function Studio() {
           <SketchEditor
             key={sketchBody.id}
             name={sketchBody.name}
-            loops={sketchBody.shape.loops}
+            sketch={sketchBody.shape}
             refs={refOutline}
             revolve={sketchBody.shape.mode === 'revolve'}
-            onChange={(loops, key) => {
+            onChange={({ loops, dims }, key) => {
               const b = useStudio.getState().project.bodies.find((x) => x.id === sketchBody.id);
-              if (b?.shape.kind === 'sketch') s.update(b.id, { shape: { ...b.shape, loops } }, key && `sketch:${key}`);
+              if (b?.shape.kind === 'sketch') s.update(b.id, { shape: { ...b.shape, loops, dims } }, key && `sketch:${key}`);
             }}
             onClose={() => setSketching(null)}
           />

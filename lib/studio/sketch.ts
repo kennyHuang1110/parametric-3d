@@ -143,3 +143,109 @@ export function closestOnSegment(p: P2, a: P2, b: P2) {
   const q: P2 = [a[0] + dx * t, a[1] + dy * t];
   return { q, t, dist: Math.hypot(p[0] - q[0], p[1] - q[1]) };
 }
+
+/* ---------- Dimensions ---------- */
+
+/** A locked length of edge `edge` (from point edge to point edge + 1, wrapping) of a loop. */
+export interface Dim {
+  loop: number;
+  edge: number;
+  len: number;
+}
+
+type PtRef = { loop: number; pt: number };
+const EPS_AXIS = 1e-6;
+
+/**
+ * Edges that are exactly horizontal / vertical now; a solve keeps them so
+ * (a rectangle stays a rectangle). Edges touching `skip` are left free.
+ */
+export function axisEdges(loops: Loop[], skip?: PtRef) {
+  const out: { loop: number; a: number; b: number; axis: 'h' | 'v' }[] = [];
+  loops.forEach((lp, l) => {
+    const n = lp.length;
+    if (n < 2) return;
+    for (let i = 0; i < (n === 2 ? 1 : n); i++) {
+      const j = (i + 1) % n;
+      if (skip && skip.loop === l && (skip.pt === i || skip.pt === j)) continue;
+      const [ax, ay] = lp[i], [bx, by] = lp[j];
+      if (Math.hypot(bx - ax, by - ay) < EPS_AXIS) continue;
+      if (Math.abs(by - ay) < EPS_AXIS) out.push({ loop: l, a: i, b: j, axis: 'h' });
+      else if (Math.abs(bx - ax) < EPS_AXIS) out.push({ loop: l, a: i, b: j, axis: 'v' });
+    }
+  });
+  return out;
+}
+
+export function edgeLength(lp: Loop, edge: number) {
+  const a = lp[edge], b = lp[(edge + 1) % lp.length];
+  return a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
+}
+
+/**
+ * Move points as little as possible so every locked length holds and the
+ * given edges stay horizontal / vertical; pinned points don't move. Iterative
+ * projection (fine for sketches of tens of points). Returns the new loops and
+ * the largest remaining error in mm (above ~0.01 means the dimensions fight).
+ */
+export function solveSketch(loops: Loop[], dims: Dim[], pinned: PtRef[], axis: ReturnType<typeof axisEdges>) {
+  const P = loops.map((lp) => lp.map((p) => [p[0], p[1], p[2]] as SketchPt));
+  const w = loops.map((lp) => lp.map(() => 1));
+  for (const p of pinned) if (w[p.loop]?.[p.pt] !== undefined) w[p.loop][p.pt] = 0;
+  const valid = dims.filter((d) => P[d.loop] && P[d.loop].length >= 2 && d.edge < P[d.loop].length && d.len > 0);
+  let err = 0;
+  for (let it = 0; it < 2000; it++) {
+    err = 0;
+    for (const d of valid) {
+      const lp = P[d.loop], i = d.edge, j = (d.edge + 1) % lp.length;
+      const wa = w[d.loop][i], wb = w[d.loop][j];
+      const a = lp[i], b = lp[j];
+      let dx = b[0] - a[0], dy = b[1] - a[1];
+      let len = Math.hypot(dx, dy);
+      if (len < 1e-9) { dx = 1; dy = 0; len = 1e-9; }
+      const c = len - d.len;
+      err = Math.max(err, Math.abs(c));
+      if (wa + wb === 0) continue;
+      const ux = dx / Math.max(len, 1e-9), uy = dy / Math.max(len, 1e-9);
+      a[0] += (ux * c * wa) / (wa + wb); a[1] += (uy * c * wa) / (wa + wb);
+      b[0] -= (ux * c * wb) / (wa + wb); b[1] -= (uy * c * wb) / (wa + wb);
+    }
+    for (const e of axis) {
+      const lp = P[e.loop];
+      if (!lp?.[e.a] || !lp[e.b]) continue;
+      const k = e.axis === 'h' ? 1 : 0;
+      const wa = w[e.loop][e.a], wb = w[e.loop][e.b];
+      const c = lp[e.b][k] - lp[e.a][k];
+      err = Math.max(err, Math.abs(c));
+      if (wa + wb === 0) continue;
+      lp[e.a][k] += (c * wa) / (wa + wb);
+      lp[e.b][k] -= (c * wb) / (wa + wb);
+    }
+    if (err < 1e-6) break;
+  }
+  const r = (v: number) => Math.round(v * 1e4) / 1e4;
+  return { loops: P.map((lp) => lp.map(([x, y, rr]) => [r(x), r(y), rr] as SketchPt)), err };
+}
+
+/* Keep dimensions pointing at the same edges when points come and go. */
+
+/** A point was inserted at index `at` of `loop` (splitting edge at − 1). */
+export function dimsAfterInsert(dims: Dim[], loop: number, at: number, oldLen: number): Dim[] {
+  const split = (at - 1 + oldLen) % Math.max(1, oldLen);
+  return dims
+    .filter((d) => !(d.loop === loop && d.edge === split))
+    .map((d) => (d.loop === loop && d.edge >= at ? { ...d, edge: d.edge + 1 } : d));
+}
+
+/** Point `pt` of `loop` was removed (its two edges merge into one). */
+export function dimsAfterDelete(dims: Dim[], loop: number, pt: number, oldLen: number): Dim[] {
+  const before = (pt - 1 + oldLen) % oldLen;
+  return dims
+    .filter((d) => !(d.loop === loop && (d.edge === pt || d.edge === before)))
+    .map((d) => (d.loop === loop && d.edge > pt ? { ...d, edge: d.edge - 1 } : d))
+    .filter((d) => d.loop !== loop || d.edge < oldLen - 1);
+}
+
+export function dimsAfterLoopDelete(dims: Dim[], loop: number): Dim[] {
+  return dims.filter((d) => d.loop !== loop).map((d) => (d.loop > loop ? { ...d, loop: d.loop - 1 } : d));
+}

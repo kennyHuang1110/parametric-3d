@@ -7,7 +7,7 @@
  * (z = 0), so a new body sits on the bed and rotates about its base.
  */
 import type { Values } from '../template';
-import { rectLoop, type Loop } from './sketch';
+import { rectLoop, type Dim, type Loop } from './sketch';
 
 export type Vec3 = [number, number, number];
 export type Op = 'add' | 'cut' | 'intersect';
@@ -22,6 +22,8 @@ export type Shape =
   | {
       kind: 'sketch';
       loops: Loop[];
+      /** Locked edge lengths (editor only; the geometry is the points). */
+      dims: Dim[];
       mode: 'extrude' | 'revolve';
       h: number;
       /** Extrude along +Z, −Z (into the face it was drawn on) or both ways. */
@@ -95,7 +97,7 @@ export function defaultShape(kind: ShapeKind): Shape {
     case 'text':
       return { kind, text: '你好', size: 10, depth: 2 };
     case 'sketch':
-      return { kind, loops: [rectLoop(30, 20)], mode: 'extrude', h: 10, dir: 'up', taper: 100, twist: 0, angle: 360 };
+      return { kind, loops: [rectLoop(30, 20)], dims: [], mode: 'extrude', h: 10, dir: 'up', taper: 100, twist: 0, angle: 360 };
     case 'mesh':
       return { kind, ref: '', repair: 'auto', detail: 160 };
     case 'template':
@@ -164,5 +166,9 @@ function cleanShape(s: Shape): Shape {
         .map((p) => [p[0], p[1], Number.isFinite(p[2]) && p[2] > 0 ? p[2] : 0] as Loop[number]),
     )
     .filter((l) => l.length > 0);
-  return { ...s, loops: loops.length ? loops : [rectLoop(30, 20)] };
+  const ok = loops.length > 0;
+  const dims = (ok && Array.isArray(s.dims) ? s.dims : []).filter(
+    (d) => d && Number.isInteger(d.loop) && Number.isInteger(d.edge) && d.len > 0 && loops[d.loop] && d.edge >= 0 && d.edge < loops[d.loop].length,
+  );
+  return { ...s, loops: ok ? loops : [rectLoop(30, 20)], dims };
 }

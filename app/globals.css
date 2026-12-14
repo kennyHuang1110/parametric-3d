@@ -255,11 +255,20 @@ button.link.danger { color: var(--error); }
 .sk-pt { fill: #1b1d22; stroke: #6ea8fe; stroke-width: 2; cursor: grab; }
 .sk-loop:not(.active) .sk-pt { stroke: #7a8494; }
 .sk-pt.on { fill: #6ea8fe; stroke: #fff; }
-.sk-len { fill: #cfd6e0; font-size: 11px; text-anchor: middle; paint-order: stroke; stroke: #15171b; stroke-width: 3; pointer-events: none; }
-.sk-r { fill: #f1c40f; font-size: 11px; pointer-events: none; }
+.sk-len { fill: #cfd6e0; font-size: 11px; text-anchor: middle; paint-order: stroke; stroke: #15171b; stroke-width: 3; cursor: text; }
+.sk-r { fill: #f1c40f; font-size: 11px; cursor: text; }
 .gizmo-bar .pick-hint { color: #f1c40f; font-size: 13px; }
 .studio-view { position: absolute; inset: 0; }
 .studio.sketching .studio-view { left: 62%; }
 .studio.sketching .banner { left: 81%; z-index: 6; max-width: 36%; }
 .studio.sketching .gizmo-bar { display: none; }
 .studio.sketching .hud { left: calc(62% + 12px); z-index: 6; }
+.sk-len:hover, .sk-r:hover { fill: #fff; text-decoration: underline; }
+.sk-len.locked { fill: #f1c40f; font-weight: 600; }
+.sk-inline { position: absolute; width: 72px; padding: 2px 4px; font-size: 13px; z-index: 2; }
+.sketch-dims { list-style: none; margin: 0; padding: 0; }
+.sketch-dims li { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; font-size: 13px; }
+.sketch-dims li > span:first-child { flex: none; width: 58px; }
+.sketch-dims input { width: 64px; min-width: 0; }
+.sketch-dims .unit { color: var(--muted); font-size: 12px; }
+.sketch-warn { margin: 0 0 10px; padding: 6px 8px; font-size: 12px; border-radius: 6px; background: rgba(240, 185, 74, 0.15); border: 1px solid var(--warn); color: #ffe7b8; }
