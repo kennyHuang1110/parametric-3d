@@ -2,13 +2,14 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
-import { OrbitControls, TransformControls } from '@react-three/drei';
+import { Html, OrbitControls, TransformControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ScenePart, SceneMesh } from '@/lib/geometry-types';
 import { MARK_COLORS, type PartMarks } from '@/lib/marks';
 import type { Body, Vec3 } from '@/lib/studio/types';
 import type { GizmoMode } from '@/lib/studio/store';
+import { measureText, type Section } from '@/lib/studio/section';
 import { Bed } from '../Viewer';
 
 interface Props {
@@ -30,7 +31,27 @@ interface Props {
   picking: boolean;
   onPickFace: (point: Vec3, normal: Vec3) => void;
   onPickCancel: () => void;
+  /** Cut the view open along a plane. */
+  section: Section;
+  /** Clicks on the model add measuring points instead of selecting. */
+  measuring: boolean;
+  measurePts: Vec3[];
+  onMeasurePt: (p: Vec3) => void;
 }
+
+
+/** The clipping plane: three keeps points where normal · p + constant ≥ 0. */
+export function sectionPlane(sec: Section): THREE.Plane | null {
+  if (!sec.on) return null;
+  // Keep the half away from the default camera (at +X, −Y, +Z), so the cut face looks at it:
+  // x ≤ pos, y ≥ pos, z ≤ pos; flip keeps the other half.
+  const k = (sec.axis === 'y' ? 1 : -1) * (sec.flip ? -1 : 1);
+  const n = new THREE.Vector3(sec.axis === 'x' ? k : 0, sec.axis === 'y' ? k : 0, sec.axis === 'z' ? k : 0);
+  return new THREE.Plane(n, -k * sec.pos);
+}
+
+/** Colour of the faces where the section cuts through material. */
+const CAP = '#e8505b';
 
 const DEG = Math.PI / 180;
 
@@ -46,9 +67,13 @@ export default function StudioViewer(props: Props) {
     <Canvas
       camera={{ position: [160, -220, 170], up: [0, 0, 1], fov: 40, near: 1, far: 5000 }}
       dpr={[1, 2]}
-      gl={{ preserveDrawingBuffer: true }}
+      gl={{ preserveDrawingBuffer: true, localClippingEnabled: true } as never}
+      onCreated={({ gl }) => {
+        gl.localClippingEnabled = true;
+      }}
       onPointerMissed={() => {
         if (props.picking) return props.onPickCancel();
+        if (props.measuring) return;
         if (gizmo.current === Infinity || Date.now() - gizmo.current < 300) return;
         props.onSelect(null);
       }}
@@ -58,8 +83,11 @@ export default function StudioViewer(props: Props) {
   );
 }
 
-function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo, picking, onPickFace }: Props & { gizmo: React.RefObject<number> }) {
+function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo, picking, onPickFace, section, measuring, measurePts, onMeasurePt }: Props & { gizmo: React.RefObject<number> }) {
   const body = bodies.find((b) => b.id === selected) ?? null;
+  const plane = useMemo(() => sectionPlane(section), [section]);
+  const clip = useMemo(() => (plane ? [plane] : []), [plane]);
+  const size = useThree((st) => st.size);
   const proxy = useRef<THREE.Group>(null);
   const shape = local.find((l) => l.bodyId === selected) ?? null;
 
@@ -75,8 +103,45 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
     g.scale.set(...body.scale);
   }, [body, shown]);
 
+  /**
+   * Where a click lands on what's visible: hits in the cut-away half don't
+   * count; a back face seen through the cut means the click is on the cut
+   * face itself (where the ray meets the plane). Near a corner of the hit
+   * triangle (12 px), the corner.
+   */
+  const visibleHit = (e: ThreeEvent<MouseEvent>): { point: THREE.Vector3; normal: THREE.Vector3 | null } | null => {
+    for (const h of e.intersections) {
+      if (plane && plane.distanceToPoint(h.point) < -1e-6) continue;
+      const kind = h.object.userData.kind;
+      if (!(h.object as THREE.Mesh).isMesh || !h.face || (kind !== 'part' && kind !== 'cap')) continue;
+      const n = h.face.normal.clone().transformDirection(h.object.matrixWorld);
+      // The cap mesh only reports back faces (it draws BackSide): those are what shows on the cut.
+      if (plane && (kind === 'cap' || n.dot(e.ray.direction) > 0)) {
+        const p = e.ray.intersectPlane(plane, new THREE.Vector3());
+        return p ? { point: p, normal: plane.normal.clone() } : null;
+      }
+      const geo = (h.object as THREE.Mesh).geometry;
+      const pos = geo.getAttribute('position');
+      let best = h.point.clone(), bd = 12;
+      for (const vi of [h.face.a, h.face.b, h.face.c]) {
+        const v = new THREE.Vector3().fromBufferAttribute(pos, vi).applyMatrix4(h.object.matrixWorld);
+        const a = v.clone().project(e.camera), b = h.point.clone().project(e.camera);
+        const d = Math.hypot(((a.x - b.x) * size.width) / 2, ((a.y - b.y) * size.height) / 2);
+        if (d < bd && (!plane || plane.distanceToPoint(v) >= -1e-6)) (bd = d), (best = v);
+      }
+      return { point: best, normal: n };
+    }
+    return null;
+  };
+
   const click = (id: string) => (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
+    if (measuring) {
+      const h = visibleHit(e);
+      if (h) onMeasurePt([h.point.x, h.point.y, h.point.z]);
+      return;
+    }
+    if (plane && !visibleHit(e)) return; // only the cut-away half was hit
     if (picking) {
       const n = e.face?.normal;
       if (n) onPickFace([e.point.x, e.point.y, e.point.z], [n.x, n.y, n.z]);
@@ -85,7 +150,7 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
     onSelect(id);
   };
   const ghostClick = (id: string) => (e: ThreeEvent<MouseEvent>) => {
-    if (picking) return; // let the click reach the face behind the ghost
+    if (picking || measuring) return; // let the click reach the face behind the ghost
     e.stopPropagation();
     onSelect(id);
   };
@@ -109,24 +174,27 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
       <directionalLight position={[-300, 200, 150]} intensity={0.5} />
 
       {parts.map((p, i) => (
-        <PartMesh key={`${p.bodyId}-${i}`} part={p} selected={p.bodyId === selected} onClick={click(p.bodyId)} />
+        <PartMesh key={`${p.bodyId}-${i}`} part={p} selected={p.bodyId === selected} onClick={click(p.bodyId)} clip={clip} />
       ))}
       {marks?.length === parts.length &&
         parts.map((p, i) => (
           <group key={`marks-${i}`}>
-            <Marks part={p} tris={marks[i].overhang} color={MARK_COLORS.overhang} />
-            <Marks part={p} tris={marks[i].bridge} color={MARK_COLORS.bridge} />
-            <Marks part={p} tris={marks[i].thin} color={MARK_COLORS.thin} />
+            <Marks part={p} tris={marks[i].overhang} color={MARK_COLORS.overhang} clip={clip} />
+            <Marks part={p} tris={marks[i].bridge} color={MARK_COLORS.bridge} clip={clip} />
+            <Marks part={p} tris={marks[i].thin} color={MARK_COLORS.thin} clip={clip} />
           </group>
         ))}
       {tools.map((t, i) => (
-        <Ghost key={`${t.bodyId}-${i}`} mesh={t} selected={t.bodyId === selected} onClick={ghostClick(t.bodyId)} />
+        <Ghost key={`${t.bodyId}-${i}`} mesh={t} selected={t.bodyId === selected} onClick={ghostClick(t.bodyId)} clip={clip} />
       ))}
 
-      {body && shape && !picking && (
+      {plane && <SectionFrame parts={parts} section={section} />}
+      {measurePts.length > 0 && <Measure pts={measurePts} />}
+
+      {body && shape && !picking && !measuring && (
         <>
           <group ref={proxy}>
-            <ProxyMesh mesh={shape} />
+            <ProxyMesh mesh={shape} clip={clip} />
           </group>
           <TransformControls
             object={proxy as React.RefObject<THREE.Object3D>}
@@ -173,17 +241,88 @@ function useGeometry(m: { positions: Float32Array; indices: Uint32Array }, creas
   return geometry;
 }
 
-function PartMesh({ part, selected, onClick }: { part: ScenePart; selected: boolean; onClick: (e: ThreeEvent<MouseEvent>) => void }) {
+function PartMesh({ part, selected, onClick, clip }: { part: ScenePart; selected: boolean; onClick: (e: ThreeEvent<MouseEvent>) => void; clip: THREE.Plane[] }) {
   const geometry = useGeometry(part);
   return (
-    <mesh geometry={geometry} onClick={onClick}>
-      <meshStandardMaterial color={part.color} roughness={0.55} metalness={0.05} emissive={selected ? '#3d5a8a' : '#000000'} />
-    </mesh>
+    <>
+      <mesh geometry={geometry} onClick={onClick} userData={{ kind: 'part' }}>
+        <meshStandardMaterial color={part.color} roughness={0.55} metalness={0.05} emissive={selected ? '#3d5a8a' : '#000000'} clippingPlanes={clip} />
+      </mesh>
+      {/* Cut open, the inside faces show through the cut: drawn flat in the cap colour they read as the cut face. */}
+      {clip.length > 0 && (
+        <mesh geometry={geometry} onClick={onClick} userData={{ kind: 'cap' }}>
+          <meshBasicMaterial color={CAP} side={THREE.BackSide} clippingPlanes={clip} />
+        </mesh>
+      )}
+    </>
   );
 }
 
+/** The section plane's outline over the model's extent, so it's clear where the cut is. */
+function SectionFrame({ parts, section }: { parts: ScenePart[]; section: Section }) {
+  const geometry = useMemo(() => {
+    const box = new THREE.Box3();
+    for (const p of parts) for (let i = 0; i < p.positions.length; i += 3) box.expandByPoint(new THREE.Vector3(p.positions[i], p.positions[i + 1], p.positions[i + 2]));
+    if (box.isEmpty()) return null;
+    box.expandByScalar(2);
+    const ax = { x: 0, y: 1, z: 2 }[section.axis];
+    const [u, v] = [0, 1, 2].filter((k) => k !== ax);
+    const lo = box.min.toArray(), hi = box.max.toArray();
+    const corner = (a: number, b: number) => {
+      const c = [0, 0, 0];
+      c[ax] = section.pos;
+      c[u] = a ? hi[u] : lo[u];
+      c[v] = b ? hi[v] : lo[v];
+      return c;
+    };
+    const pts = [corner(0, 0), corner(1, 0), corner(1, 0), corner(1, 1), corner(1, 1), corner(0, 1), corner(0, 1), corner(0, 0)].flat();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    return g;
+  }, [parts, section]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  if (!geometry) return null;
+  return (
+    <lineSegments geometry={geometry} renderOrder={5}>
+      <lineBasicMaterial color={CAP} transparent opacity={0.7} />
+    </lineSegments>
+  );
+}
+
+/** Measuring points, the line between them and its length. */
+function Measure({ pts }: { pts: Vec3[] }) {
+  const geometry = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts.flat(), 3));
+    return g;
+  }, [pts]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  const [a, b] = pts;
+  const mid: Vec3 | null = b ? [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2] : null;
+  return (
+    <>
+      <points geometry={geometry} renderOrder={10}>
+        <pointsMaterial color="#ffd43b" size={9} sizeAttenuation={false} depthTest={false} />
+      </points>
+      {b && (
+        <line>
+          <primitive object={geometry} attach="geometry" />
+          <lineBasicMaterial color="#ffd43b" depthTest={false} />
+        </line>
+      )}
+      {mid && (
+        <Html position={mid} center className="measure-label" zIndexRange={[20, 10]}>
+          {measureText(a, b!)}
+        </Html>
+      )}
+    </>
+  );
+}
+
+
+
 /** Cut / intersect bodies: see-through, red for cut and blue for intersect. */
-function Ghost({ mesh, selected, onClick }: { mesh: SceneMesh; selected: boolean; onClick: (e: ThreeEvent<MouseEvent>) => void }) {
+function Ghost({ mesh, selected, onClick, clip }: { mesh: SceneMesh; selected: boolean; onClick: (e: ThreeEvent<MouseEvent>) => void; clip: THREE.Plane[] }) {
   const geometry = useGeometry(mesh, false);
   return (
     <mesh geometry={geometry} onClick={onClick} renderOrder={2}>
@@ -193,29 +332,30 @@ function Ghost({ mesh, selected, onClick }: { mesh: SceneMesh; selected: boolean
         opacity={selected ? 0.35 : 0.14}
         depthWrite={false}
         side={THREE.DoubleSide}
+        clippingPlanes={clip}
       />
     </mesh>
   );
 }
 
 /** The selected body's own shape, moved by the gizmo; drawn as a light outline. */
-function ProxyMesh({ mesh }: { mesh: SceneMesh }) {
+function ProxyMesh({ mesh, clip }: { mesh: SceneMesh; clip: THREE.Plane[] }) {
   const geometry = useGeometry(mesh, false);
   const edges = useMemo(() => new THREE.EdgesGeometry(geometry, 25), [geometry]);
   useEffect(() => () => edges.dispose(), [edges]);
   return (
     <>
       <mesh geometry={geometry} renderOrder={3}>
-        <meshBasicMaterial color="#9cc2ff" transparent opacity={0.12} depthWrite={false} />
+        <meshBasicMaterial color="#9cc2ff" transparent opacity={0.12} depthWrite={false} clippingPlanes={clip} />
       </mesh>
       <lineSegments geometry={edges} renderOrder={4}>
-        <lineBasicMaterial color="#9cc2ff" transparent opacity={0.8} />
+        <lineBasicMaterial color="#9cc2ff" transparent opacity={0.8} clippingPlanes={clip} />
       </lineSegments>
     </>
   );
 }
 
-function Marks({ part, tris, color }: { part: ScenePart; tris: Uint32Array; color: string }) {
+function Marks({ part, tris, color, clip }: { part: ScenePart; tris: Uint32Array; color: string; clip: THREE.Plane[] }) {
   const geometry = useMemo(() => {
     if (!tris.length) return null;
     const { positions: P, indices: I } = part;
@@ -231,7 +371,7 @@ function Marks({ part, tris, color }: { part: ScenePart; tris: Uint32Array; colo
   if (!geometry) return null;
   return (
     <mesh geometry={geometry} renderOrder={1}>
-      <meshBasicMaterial color={color} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-4} />
+      <meshBasicMaterial color={color} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-4} clippingPlanes={clip} />
     </mesh>
   );
 }

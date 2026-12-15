@@ -272,6 +272,12 @@ input.formula { color: var(--accent); font-family: ui-monospace, monospace; }
 .sk-len { fill: #cfd6e0; font-size: 11px; text-anchor: middle; paint-order: stroke; stroke: #15171b; stroke-width: 3; cursor: text; }
 .sk-r { fill: #f1c40f; font-size: 11px; text-anchor: middle; paint-order: stroke; stroke: #15171b; stroke-width: 3; cursor: text; }
 .gizmo-bar .pick-hint { color: #f1c40f; font-size: 13px; }
+.gizmo-bar .section-bar { display: inline-flex; align-items: center; gap: 6px; flex-basis: 100%; }
+.gizmo-bar .section-bar input[type='range'] { flex: 1; min-width: 120px; }
+.gizmo-bar .section-pos { width: 72px; text-align: right; }
+.gizmo-bar .section-bar select { padding: 3px 6px; font-size: 13px; }
+.gizmo-bar .measure-out { flex-basis: 100%; color: #ffd43b; font-size: 13px; font-variant-numeric: tabular-nums; }
+.measure-label { background: rgba(27, 29, 34, 0.9); color: #ffd43b; border: 1px solid #ffd43b; border-radius: 4px; padding: 1px 6px; font-size: 12px; white-space: nowrap; pointer-events: none; }
 .studio-view { position: absolute; inset: 0; }
 .studio.sketching .studio-view { left: 62%; }
 .studio.sketching .banner { left: 81%; z-index: 6; max-width: 36%; }

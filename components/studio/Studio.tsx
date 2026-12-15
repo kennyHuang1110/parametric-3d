@@ -16,6 +16,7 @@ import { tplSchema, useStudio } from '@/lib/studio/store';
 import { applyFormulas, unbindMoved, type FormulaError } from '@/lib/studio/formulas';
 import type { Vars } from '@/lib/expr';
 import VarsPanel from './VarsPanel';
+import { measureDetail, measureText, type Section } from '@/lib/studio/section';
 import { normalizeProject, OP_LABELS, SHAPE_LABELS, type Body, type Op, type ShapeKind, type Vec3 } from '@/lib/studio/types';
 import { rectLoop } from '@/lib/studio/sketch';
 import SketchEditor from './SketchEditor';
@@ -71,6 +72,11 @@ export default function Studio() {
   const [sketching, setSketching] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [refOutline, setRefOutline] = useState<[number, number][][]>([]);
+  const [section, setSection] = useState<Section>({ on: false, axis: 'y', pos: 0, flip: false });
+  const [measuring, setMeasuring] = useState(false);
+  const [measurePts, setMeasurePts] = useState<Vec3[]>([]);
+  const measuringRef = useRef(false);
+  measuringRef.current = measuring;
   const sketchingRef = useRef(false);
   sketchingRef.current = !!sketching || picking;
   const sketchBody = project.bodies.find((b) => b.id === sketching && b.shape.kind === 'sketch') ?? null;
@@ -98,6 +104,24 @@ export default function Studio() {
     setBusy(true);
     build(project, sketching);
   }, [project, build, sketching]);
+
+  // Model extent per axis, for the section slider.
+  const extent = useMemo(() => {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const p of parts)
+      for (let i = 0; i < p.positions.length; i += 3)
+        for (let k = 0; k < 3; k++) {
+          const v = p.positions[i + k];
+          if (v < lo[k]) lo[k] = v;
+          if (v > hi[k]) hi[k] = v;
+        }
+    return lo.map((v, k) => (Number.isFinite(v) ? [Math.floor(v * 10) / 10, Math.ceil(hi[k] * 10) / 10] : [-50, 50])) as [number, number][];
+  }, [parts]);
+  const axisIx = { x: 0, y: 1, z: 2 }[section.axis];
+  const middle = (axis: Section['axis']) => {
+    const [a, b] = extent[{ x: 0, y: 1, z: 2 }[axis]];
+    return Math.round(((a + b) / 2) * 10) / 10;
+  };
 
   // The sketched body was deleted (or undone away): close the editor.
   useEffect(() => {
@@ -133,6 +157,14 @@ export default function Studio() {
       const st = useStudio.getState();
       const k = e.key.toLowerCase();
       if (k === 'escape' && !sketchingRef.current) setPicking(false);
+      if (k === 'escape' && measuringRef.current && !sketchingRef.current) {
+        // First Esc clears the points, the next one leaves measuring.
+        setMeasurePts((p) => {
+          if (!p.length) setMeasuring(false);
+          return [];
+        });
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && k === 'z') {
         e.preventDefault();
         if (e.shiftKey) st.redo();
@@ -359,6 +391,10 @@ export default function Studio() {
             picking={picking}
             onPickFace={sketchOnFace}
             onPickCancel={() => setPicking(false)}
+            section={section}
+            measuring={measuring}
+            measurePts={measurePts}
+            onMeasurePt={(p) => setMeasurePts((old) => (old.length >= 2 ? [p] : [...old, p]))}
           />
         </div>
 
@@ -397,7 +433,7 @@ export default function Studio() {
           <button
             type="button"
             className={picking ? 'on' : 'secondary'}
-            disabled={!parts.length || !!sketching}
+            disabled={!parts.length || !!sketching || measuring}
             onClick={() => setPicking((v) => !v)}
             title="點模型上的一個平面，在那個面上畫草圖"
           >
@@ -407,6 +443,67 @@ export default function Studio() {
           <button type="button" className="secondary" onClick={() => setFitKey((n) => n + 1)} title="F">
             看全部
           </button>
+          <button
+            type="button"
+            className={section.on ? 'on' : 'secondary'}
+            disabled={!parts.length}
+            onClick={() => setSection((v) => ({ ...v, on: !v.on, pos: v.on ? v.pos : middle(v.axis) }))}
+            title="用一個平面把模型切開，看裡面的壁厚、孔的位置"
+          >
+            剖面
+          </button>
+          <button
+            type="button"
+            className={measuring ? 'on' : 'secondary'}
+            disabled={!parts.length || picking}
+            onClick={() => {
+              setMeasuring((v) => !v);
+              setMeasurePts([]);
+            }}
+            title="點模型上的兩個點量距離（靠近角點會吸附）"
+          >
+            量測
+          </button>
+          {busy && <span className="muted">計算中…</span>}
+          {section.on && (
+            <span className="section-bar">
+              <select aria-label="剖面方向" value={section.axis} onChange={(e) => { const axis = e.target.value as Section['axis']; setSection((v) => ({ ...v, axis, pos: middle(axis) })); }}>
+                <option value="x">X（左右切）</option>
+                <option value="y">Y（前後切）</option>
+                <option value="z">Z（上下切）</option>
+              </select>
+              <input
+                type="range"
+                aria-label="剖面位置"
+                min={extent[axisIx][0]}
+                max={extent[axisIx][1]}
+                step={0.1}
+                value={Math.min(extent[axisIx][1], Math.max(extent[axisIx][0], section.pos))}
+                onChange={(e) => setSection((v) => ({ ...v, pos: Number(e.target.value) }))}
+              />
+              <input
+                type="number"
+                className="section-pos"
+                aria-label="剖面位置數值"
+                step={0.1}
+                value={section.pos}
+                onChange={(e) => Number.isFinite(e.target.valueAsNumber) && setSection((v) => ({ ...v, pos: e.target.valueAsNumber }))}
+              />
+              <span className="unit">mm</span>
+              <button type="button" className="secondary" onClick={() => setSection((v) => ({ ...v, flip: !v.flip }))} title="改看另一半">
+                換另一半
+              </button>
+            </span>
+          )}
+          {measuring && (
+            <span className="measure-out" role="status" data-pts={JSON.stringify(measurePts)}>
+              {measurePts.length < 2
+                ? measurePts.length
+                  ? '再點第二個點…'
+                  : '點模型上的第一個點…（Esc 清除）'
+                : `${measureText(measurePts[0], measurePts[1])}（${measureDetail(measurePts[0], measurePts[1])}）`}
+            </span>
+          )}
           {busy && <span className="muted">計算中…</span>}
         </div>
 
