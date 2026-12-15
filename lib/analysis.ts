@@ -8,6 +8,8 @@ export interface CheckOptions {
   overhangDeg: number;
   /** Walls thinner than this (mm) are flagged. */
   minWall: number;
+  /** Least material (mm) left beside a hanging hole. */
+  minRing?: number;
 }
 
 export interface MeshLike {
@@ -22,6 +24,8 @@ export interface PartAnalysis {
   bridge: Uint32Array;
   /** Triangle indices of faces whose wall is thinner than minWall. */
   thin: Uint32Array;
+  /** Wall thickness at each triangle of `thin` (same order). */
+  thinDepth: Float32Array;
   overhangArea: number;
   bridgeArea: number;
   thinArea: number;
@@ -186,6 +190,7 @@ export function analyzeParts(parts: MeshLike[], opts: CheckOptions): PartAnalysi
     const bridge: number[] = [];
     let bridgeArea = 0;
     const thin: number[] = [];
+    const thinDepth: number[] = [];
     let overhangArea = 0;
     let thinArea = 0;
     let minThickness = Infinity;
@@ -223,6 +228,7 @@ export function analyzeParts(parts: MeshLike[], opts: CheckOptions): PartAnalysi
       const d = raycast(bvhs[pi], cx - nx * EPS, cy - ny * EPS, cz - nz * EPS, -nx, -ny, -nz, EPS, opts.minWall - 2 * EPS, t);
       if (d < Infinity) {
         thin.push(t);
+        thinDepth.push(d + EPS);
         thinArea += area;
         minThickness = Math.min(minThickness, d + EPS);
       }
@@ -233,6 +239,7 @@ export function analyzeParts(parts: MeshLike[], opts: CheckOptions): PartAnalysi
       bridge: Uint32Array.from(bridge),
       bridgeArea,
       thin: Uint32Array.from(thin),
+      thinDepth: Float32Array.from(thinDepth),
       overhangArea,
       thinArea,
       minThickness: Number.isFinite(minThickness) ? minThickness : null,

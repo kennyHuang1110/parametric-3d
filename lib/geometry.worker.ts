@@ -11,6 +11,7 @@ import { getMesh } from './mesh-store';
 import { MeshImportError, parseMeshFile } from './mesh-import';
 import { parseMeshValue, type RawMesh } from './template';
 import { analyzeParts, type CheckOptions, type MeshLike } from './analysis';
+import { featureIssues, markIssues } from './issues';
 import { buildScene as evalScene, type StepNote } from './studio/build';
 import { imageLayout, type ImageShape } from './studio/image-body';
 import type { Project } from './studio/types';
@@ -315,11 +316,22 @@ async function build(templateId: string, input: Values, opts?: { cache?: boolean
 async function analyze(buildId: number, opts: CheckOptions): Promise<AnalysisResult | null> {
   if (!cached || cached.buildId !== buildId) return null;
   const t0 = performance.now();
-  const parts = analyzeParts(cached.parts, opts);
-  const result: AnalysisResult = { buildId, parts, ms: performance.now() - t0 };
+  const meshes = cached.parts;
+  const parts = analyzeParts(meshes, opts);
+  const issues = markIssues(meshes, parts);
+  const { M, track } = await loadManifold();
+  const created = track(() => {
+    try {
+      issues.push(...featureIssues(M, meshes, { minWall: opts.minWall, minRing: opts.minRing ?? 1.5 }));
+    } catch {
+      /* slice checks are extra: the triangle checks stand */
+    }
+  });
+  freeAll(created);
+  const result: AnalysisResult = { buildId, parts, issues, ms: performance.now() - t0 };
   return Comlink.transfer(
     result,
-    parts.flatMap((p) => [p.overhang.buffer, p.bridge.buffer, p.thin.buffer]),
+    parts.flatMap((p) => [p.overhang.buffer, p.bridge.buffer, p.thin.buffer, p.thinDepth.buffer]),
   );
 }
 

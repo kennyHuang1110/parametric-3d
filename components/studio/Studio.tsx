@@ -39,6 +39,7 @@ import {
 import printers from '@/config/printers.json';
 import ParamPanel, { type Formulas } from '../ParamPanel';
 import PrintPanel from '../PrintPanel';
+import type { Focus } from '../FocusMarker';
 
 const StudioViewer = dynamic(() => import('./StudioViewer'), {
   ssr: false,
@@ -159,7 +160,7 @@ export default function Studio() {
     if (!buildId || !parts.length) return;
     let stale = false;
     const t = setTimeout(() => {
-      analyzeBuild(buildId, { overhangDeg: print.overhangDeg, minWall: print.minWall })
+      analyzeBuild(buildId, { overhangDeg: print.overhangDeg, minWall: print.minWall, minRing: print.minRing })
         .then((a) => !stale && a && setAnalysis(a))
         .catch(() => {});
     }, 300);
@@ -167,7 +168,10 @@ export default function Studio() {
       stale = true;
       clearTimeout(t);
     };
-  }, [buildId, parts.length, print.overhangDeg, print.minWall]);
+  }, [buildId, parts.length, print.overhangDeg, print.minWall, print.minRing]);
+  // A problem picked from the print checks (cleared by the next build).
+  const [focus, setFocus] = useState<Focus | null>(null);
+  useEffect(() => setFocus(null), [buildId]);
 
   // Keyboard: W/E/R gizmo, Delete, Ctrl+Z/Y, Ctrl+D, Esc, F.
   useEffect(() => {
@@ -415,6 +419,11 @@ export default function Studio() {
           printerName={PRINTER.name}
           showMarks={showMarks}
           onShowMarksChange={setShowMarks}
+          onFocus={(it) => {
+            setFocus({ center: it.center, min: it.min, max: it.max, key: Date.now() });
+            const id = parts[it.part]?.bodyId;
+            if (id) s.select(id);
+          }}
         />
       </aside>
 
@@ -444,6 +453,7 @@ export default function Studio() {
             measuring={measuring}
             measurePts={measurePts}
             onMeasurePt={(p) => setMeasurePts((old) => (old.length >= 2 ? [p] : [...old, p]))}
+            focus={focus}
           />
         </div>
 

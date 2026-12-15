@@ -11,6 +11,7 @@ import type { Body, Vec3 } from '@/lib/studio/types';
 import type { GizmoMode } from '@/lib/studio/store';
 import { measureText, type Section } from '@/lib/studio/section';
 import { Bed } from '../Viewer';
+import FocusMarker, { type Focus } from '../FocusMarker';
 
 interface Props {
   parts: ScenePart[];
@@ -37,6 +38,8 @@ interface Props {
   measuring: boolean;
   measurePts: Vec3[];
   onMeasurePt: (p: Vec3) => void;
+  /** A print problem to go to and outline. */
+  focus?: Focus | null;
 }
 
 
@@ -83,7 +86,7 @@ export default function StudioViewer(props: Props) {
   );
 }
 
-function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo, picking, onPickFace, section, measuring, measurePts, onMeasurePt }: Props & { gizmo: React.RefObject<number> }) {
+function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo, picking, onPickFace, section, measuring, measurePts, onMeasurePt, focus }: Props & { gizmo: React.RefObject<number> }) {
   const body = bodies.find((b) => b.id === selected) ?? null;
   const plane = useMemo(() => sectionPlane(section), [section]);
   const clip = useMemo(() => (plane ? [plane] : []), [plane]);
@@ -190,6 +193,7 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
 
       {plane && <SectionFrame parts={parts} section={section} />}
       {measurePts.length > 0 && <Measure pts={measurePts} />}
+      {focus && <FocusMarker focus={focus} />}
 
       {body && shape && !picking && !measuring && (
         <>

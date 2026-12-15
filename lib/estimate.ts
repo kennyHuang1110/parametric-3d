@@ -15,6 +15,8 @@ export interface PrintSettings {
   overhangDeg: number;
   /** Thinnest wall to accept, mm. */
   minWall: number;
+  /** Least material beside a hanging hole, mm. */
+  minRing: number;
 }
 
 export const DEFAULT_PRINT: PrintSettings = {
@@ -24,6 +26,7 @@ export const DEFAULT_PRINT: PrintSettings = {
   infill: 15,
   overhangDeg: 45,
   minWall: 0.8,
+  minRing: 1.5,
 };
 
 export function normalizePrint(input: Partial<PrintSettings> | null): PrintSettings {
@@ -37,6 +40,7 @@ export function normalizePrint(input: Partial<PrintSettings> | null): PrintSetti
     infill: num(s.infill, DEFAULT_PRINT.infill, 0, 100),
     overhangDeg: num(s.overhangDeg, DEFAULT_PRINT.overhangDeg, 10, 89),
     minWall: num(s.minWall, DEFAULT_PRINT.minWall, 0.1, 10),
+    minRing: num(s.minRing, DEFAULT_PRINT.minRing, 0.2, 20),
   };
 }
 

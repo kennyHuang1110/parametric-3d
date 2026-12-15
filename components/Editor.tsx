@@ -16,6 +16,7 @@ import printers from '@/config/printers.json';
 import ParamPanel from './ParamPanel';
 import PresetBar from './PresetBar';
 import PrintPanel from './PrintPanel';
+import type { Focus } from './FocusMarker';
 import BatchDialog from './BatchDialog';
 
 const Viewer = dynamic(() => import('./Viewer'), {
@@ -175,12 +176,12 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   }, [build, loaded, templateId, values, valuesKey]);
 
   // Printability checks lag the preview a little so slider drags stay smooth.
-  const { overhangDeg, minWall } = print;
+  const { overhangDeg, minWall, minRing } = print;
   useEffect(() => {
     if (!buildId) return;
     let stale = false;
     const t = setTimeout(() => {
-      analyzeBuild(buildId, { overhangDeg, minWall })
+      analyzeBuild(buildId, { overhangDeg, minWall, minRing })
         .then((a) => {
           if (a && !stale) setAnalysis(a);
         })
@@ -190,7 +191,10 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
       stale = true;
       clearTimeout(t);
     };
-  }, [buildId, overhangDeg, minWall]);
+  }, [buildId, overhangDeg, minWall, minRing]);
+  // A problem picked from the print checks (cleared by the next build).
+  const [focus, setFocus] = useState<Focus | null>(null);
+  useEffect(() => setFocus(null), [buildId]);
 
   const onPrintChange = (s: PrintSettings) => {
     setPrint(s);
@@ -270,6 +274,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           printerName={printer.name}
           showMarks={showMarks}
           onShowMarksChange={setShowMarks}
+          onFocus={(it) => setFocus({ center: it.center, min: it.min, max: it.max, key: Date.now() })}
         />
         {parts.length > 0 && (
           <section className="parts" aria-label="零件">
@@ -314,6 +319,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           overBed={overBed}
           // Overlay triangle indices only line up with the build they came from.
           marks={showMarks && !capturing && analysis?.buildId === buildId ? analysis.parts : null}
+          focus={capturing ? null : focus}
         />
 
         {error && (

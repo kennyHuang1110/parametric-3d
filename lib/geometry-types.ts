@@ -1,4 +1,5 @@
 import type { CheckOptions, PartAnalysis } from './analysis';
+import type { Issue } from './issues';
 import type { Values } from './template';
 import type { Op, Project } from './studio/types';
 import type { StepNote } from './studio/build';
@@ -40,6 +41,8 @@ export interface AnalysisResult {
   buildId: number;
   /** Same order as the build's parts. */
   parts: PartAnalysis[];
+  /** Problems by place, to list and go to. */
+  issues: Issue[];
   ms: number;
 }
 

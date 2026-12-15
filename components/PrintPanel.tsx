@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { AnalysisResult, MeshPart } from '@/lib/geometry-types';
 import { estimate, MATERIALS, normalizePrint, type PrintSettings } from '@/lib/estimate';
 import { MARK_COLORS } from '@/lib/marks';
+import type { Issue } from '@/lib/issues';
 
 interface PrintPanelProps {
   parts: MeshPart[];
@@ -15,6 +16,8 @@ interface PrintPanelProps {
   printerName: string;
   showMarks: boolean;
   onShowMarksChange: (v: boolean) => void;
+  /** Go to a problem in the preview (and select its part, where that means something). */
+  onFocus?: (issue: Issue) => void;
 }
 
 export default function PrintPanel({
@@ -26,6 +29,7 @@ export default function PrintPanel({
   printerName,
   showMarks,
   onShowMarksChange,
+  onFocus,
 }: PrintPanelProps) {
   if (!parts.length) return null;
   const set = (patch: Partial<PrintSettings>) => onSettingsChange(normalizePrint({ ...settings, ...patch }));
@@ -47,6 +51,11 @@ export default function PrintPanel({
   const hasOverhang = overhangArea >= 4;
   const hasBridge = bridgeArea >= 4;
   const hasThin = thinArea >= 4;
+  const issues = analysis?.issues ?? [];
+  const narrow = issues.filter((i) => i.kind === 'narrow');
+  const rings = issues.filter((i) => i.kind === 'ring');
+  // The list: what most needs fixing first.
+  const listed = [...rings, ...issues.filter((i) => i.kind === 'thin'), ...narrow, ...issues.filter((i) => i.kind === 'overhang')];
 
   return (
     <section className="print" aria-label="列印檢查與估算">
@@ -71,11 +80,31 @@ export default function PrintPanel({
                 ? `壁厚低於 ${settings.minWall} mm：${area(thinArea)}，最薄 ${thinnest?.toFixed(2)} mm`
                 : `壁厚都在 ${settings.minWall} mm 以上`}
             </Check>
+            <Check ok={!narrow.length} color={MARK_COLORS.thin}>
+              {narrow.length ? `${narrow.length} 處線條細於 ${settings.minWall} mm（細字、窄線條）` : `沒有細於 ${settings.minWall} mm 的線條`}
+            </Check>
+            {rings.length > 0 && (
+              <Check ok={false} color={MARK_COLORS.thin}>
+                {rings.length} 個孔離邊緣不到 {settings.minRing} mm，最薄 {Math.min(...rings.map((r) => r.size ?? 0)).toFixed(2)} mm
+              </Check>
+            )}
           </>
         ) : (
           <li className="check pending">檢查懸空與壁厚中…</li>
         )}
       </ul>
+      {listed.length > 0 && (
+        <ol className="issue-list" aria-label="問題位置">
+          {listed.map((it, k) => (
+            <li key={k}>
+              <button type="button" className="link" disabled={!onFocus} onClick={() => onFocus?.(it)} data-kind={it.kind}>
+                <span className="issue-part">{parts[it.part]?.name ?? '?'}</span>
+                {issueText(it)}
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
       {(hasOverhang || hasBridge || hasThin) && (
         <label className="field-check marks-toggle">
           <input type="checkbox" checked={showMarks} onChange={(e) => onShowMarksChange(e.target.checked)} />
@@ -119,9 +148,26 @@ export default function PrintPanel({
         <NumSetting label="填充率" unit="%" value={settings.infill} onCommit={(infill) => set({ infill })} />
         <NumSetting label="懸空角度" unit="°" value={settings.overhangDeg} onCommit={(overhangDeg) => set({ overhangDeg })} />
         <NumSetting label="最小壁厚" unit="mm" value={settings.minWall} onCommit={(minWall) => set({ minWall })} />
+        <NumSetting label="孔邊最小厚度" unit="mm" value={settings.minRing} onCommit={(minRing) => set({ minRing })} />
       </details>
     </section>
   );
+}
+
+function issueText(it: Issue) {
+  const z = `Z ${it.center[2].toFixed(1)}`;
+  switch (it.kind) {
+    case 'ring':
+      return `孔邊只剩 ${it.size?.toFixed(2)} mm（${z}）`;
+    case 'thin':
+      return `壁厚 ${it.size?.toFixed(2)} mm・${area(it.area)}`;
+    case 'narrow':
+      return `線條約 ${it.size?.toFixed(2)} mm 寬（${z}）`;
+    case 'overhang':
+      return `懸空 ${area(it.area)}（${z}）`;
+    case 'bridge':
+      return `架橋 ${area(it.area)}（${z}）`;
+  }
 }
 
 function area(mm2: number) {
