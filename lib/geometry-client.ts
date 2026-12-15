@@ -126,3 +126,8 @@ export function imageRegions(shape: ImageShape): Promise<ImageRegionsResult> {
 export function bandParts(parts: { positions: Float32Array; indices: Uint32Array }[], plan: ColorPlan): Promise<MeshPart[]> {
   return call<MeshPart[]>((a) => a.bandParts(parts.map((p) => ({ positions: p.positions.slice(), indices: p.indices.slice() })), plan));
 }
+
+/** One-off scene build that leaves the preview's cached mesh alone (studio batch). */
+export function buildSceneOnce(project: Project): Promise<SceneResult> {
+  return call<SceneResult>((a) => a.buildScene(project, null, { cache: false }));
+}

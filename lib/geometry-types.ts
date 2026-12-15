@@ -65,7 +65,7 @@ export type SceneResult =
 export interface GeometryApi {
   /** Free-form design (lib/studio): parts stay where the bodies put them. */
   /** focus: a body to report the sketch-plane outline for (see SceneOut.ref). */
-  buildScene(project: Project, focus?: string | null): Promise<SceneResult>;
+  buildScene(project: Project, focus?: string | null, opts?: { cache?: boolean }): Promise<SceneResult>;
   /** `cache: false` for batch builds, so they don't replace the mesh kept for analyze(). */
   build(templateId: string, values: Values, opts?: { cache?: boolean }): Promise<BuildResult>;
   /** Printability checks on the last cached build; null if a newer build replaced it. */

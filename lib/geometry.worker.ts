@@ -351,7 +351,7 @@ function meshArrays(solid: { getMesh(): { vertProperties: Float32Array; numProp:
   return { positions, indices: new Uint32Array(mesh.triVerts) };
 }
 
-async function buildScene(project: Project, focus?: string | null): Promise<SceneResult> {
+async function buildScene(project: Project, focus?: string | null, opts?: { cache?: boolean }): Promise<SceneResult> {
   const t0 = performance.now();
   const { M, track } = await loadManifold();
 
@@ -464,7 +464,7 @@ async function buildScene(project: Project, focus?: string | null): Promise<Scen
         max[a] = Math.max(max[a], positions[i + a]);
       }
   const buildId = nextBuildId++;
-  cached = { buildId, parts: parts.map((p) => ({ positions: p.positions.slice(), indices: p.indices.slice() })) };
+  if (opts?.cache !== false) cached = { buildId, parts: parts.map((p) => ({ positions: p.positions.slice(), indices: p.indices.slice() })) };
   const result: SceneResult = {
     ok: true,
     buildId,

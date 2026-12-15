@@ -66,6 +66,8 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
   const warn = (b: Body, msg: string, level: StepNote['level'] = 'warn') => out.steps.push({ bodyId: b.id, level, msg });
   // Earlier cuts, to tell when a later added body fills one back in.
   const cuts: { name: string; solid: Manifold; box: Box }[] = [];
+  // Text and what it sits on (cut text: the parts it was cut into), to tell when a name runs off the edge.
+  const texts: { b: Body; solid: Manifold; under: Manifold[] | null }[] = [];
 
   for (const b of project.bodies) {
     if (b.id === focus && parts.length) {
@@ -106,6 +108,7 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
     const solid = placedRelief ? placedMain.add(placedRelief) : placedMain;
     const box = solid.boundingBox() as Box;
 
+    if (b.shape.kind === 'text') texts.push({ b, solid, under: b.op === 'cut' ? parts.map((p) => p.solid) : null });
     if (b.op === 'add') {
       for (const c of cuts) {
         if (boxesMeet(box, c.box) && solid.intersect(c.solid).volume() > TOUCH) warn(b, `把「${c.name}」挖掉的地方填回去了`);
@@ -138,6 +141,12 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
     if (b && p.solid.isEmpty() && !out.steps.some((n) => n.bodyId === b.id)) warn(b, '被後面的挖除或交集整個去掉了');
   }
   out.parts = parts.filter((p) => !p.solid.isEmpty());
+  for (const t of texts) {
+    const under = t.under ?? out.parts.filter((p) => p.bodyId !== t.b.id).map((p) => p.solid);
+    if (!under.length) continue;
+    const outside = t.solid.project().subtract(M.Manifold.union(under).project()).area();
+    if (outside > 0.5) warn(t.b, `文字超出底下的形狀（約 ${outside.toFixed(0)} mm² 在外面）`);
+  }
   return out;
 }
 

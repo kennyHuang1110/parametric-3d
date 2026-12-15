@@ -41,6 +41,7 @@ import ParamPanel, { type Formulas } from '../ParamPanel';
 import PrintPanel from '../PrintPanel';
 import ColorPanel from './ColorPanel';
 import { bundleProject, unpackAssets } from '@/lib/studio/bundle';
+import StudioBatchDialog from './StudioBatchDialog';
 import { colorBands, layerFrom } from '@/lib/studio/colors';
 import type { Focus } from '../FocusMarker';
 
@@ -94,6 +95,7 @@ export default function Studio() {
   const [print, setPrint] = useState<PrintSettings>(() => normalizePrint(readJson('p3d:print') ?? {}));
   const fileRef = useRef<HTMLInputElement>(null);
   const [fileMsg, setFileMsg] = useState<string | null>(null);
+  const [batchOpen, setBatchOpen] = useState(false);
   useEffect(() => {
     if (!fileMsg) return;
     const t = setTimeout(() => setFileMsg(null), 6000);
@@ -348,6 +350,9 @@ export default function Studio() {
           )}
           <button type="button" className="secondary" onClick={() => void exportProject()} disabled={!project.bodies.length}>
             存成專案檔
+          </button>
+          <button type="button" className="secondary" onClick={() => setBatchOpen(true)} disabled={!project.bodies.length} title="用 CSV 換名字、換變數，一次產生很多個">
+            批次客製…
           </button>
           <input
             ref={fileRef}
@@ -664,6 +669,7 @@ export default function Studio() {
           </div>
         </div>
       </main>
+      {batchOpen && <StudioBatchDialog project={project} bed={PRINTER.bed} printerName={PRINTER.name} onClose={() => setBatchOpen(false)} />}
     </div>
   );
 }
