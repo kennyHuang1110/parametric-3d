@@ -180,7 +180,9 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   const [draft, setDraft] = useState<Loop[]>(sketch.loops);
   const [dims, setDims] = useState<Dim[]>(sketch.dims);
   const [active, setActive] = useState(0);
-  const [sel, setSel] = useState<Sel>(null);
+  const [selState, setSel] = useState<Sel>(null);
+  // A selection whose point is gone (undo, deletes) counts as none, already in this render.
+  const sel = selState && draft[selState.loop]?.[selState.pt] ? selState : null;
   const [grid, setGrid] = useState(1);
   const [snap, setSnap] = useState(true);
   const [tool, setTool] = useState<Tool>(null);
@@ -195,12 +197,24 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   const drag = useRef<Drag>(null);
   const [dragging, setDragging] = useState(false);
 
+  /** The latest drag result (state may not have rendered yet when the pointer is released). */
+  const draftRef = useRef(draft);
+  if (!drag.current) draftRef.current = draft;
+
   // Follow outside changes (undo, numeric edits) unless a drag is in progress.
   useEffect(() => {
     if (drag.current) return;
     setDraft(sketch.loops);
     setDims(sketch.dims);
   }, [sketch]);
+  // Picks and the selection point at indices: drop any that no longer exist.
+  useEffect(() => {
+    const okPt = (r: PtRef) => r.loop < 0 || (r.pt === CENTER ? (draft[r.loop]?.length ?? 0) >= 2 : !!draft[r.loop]?.[r.pt]);
+    const okEdge = (r: EdgeRef) => r.edge < edgeCount(draft[r.loop]?.length ?? 0);
+    if (selState && !draft[selState.loop]?.[selState.pt]) setSel(null);
+    if (tool && [tool.first, tool.second].some((r) => r && ('edge' in r ? !okEdge(r) : !okPt(r)))) setTool({ kind: tool.kind });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft]);
   const loopCount = draft.length;
   useEffect(() => {
     if (active >= loopCount) setActive(Math.max(0, loopCount - 1));
@@ -426,25 +440,27 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     } else if (d.kind === 'bulge') {
       d.moved = true;
       const [mx, my] = toMm(px, py);
-      setDraft((cur) => {
-        const lp = cur[d.loop], a = lp[d.edge], b = lp[(d.edge + 1) % lp.length];
-        const dx = b[0] - a[0], dy = b[1] - a[1], c = Math.hypot(dx, dy);
-        if (c < 1e-9) return cur;
-        // Sagitta: how far the pointer is to the left of the chord's middle.
-        const sg = (-(dy / c) * (mx - (a[0] + b[0]) / 2) + (dx / c) * (my - (a[1] + b[1]) / 2));
-        // Near the chord it snaps straight.
-        const bulge = Math.abs(sg) * view.k < 5 ? 0 : Math.max(-4, Math.min(4, Math.round(((2 * sg) / c) * 1e4) / 1e4));
-        return setPt(cur, d.loop, d.edge, withBulge(a, bulge));
-      });
+      const cur = draftRef.current;
+      const lp = cur[d.loop], a = lp?.[d.edge], b = lp?.[(d.edge + 1) % lp.length];
+      if (!a || !b) return;
+      const dx = b[0] - a[0], dy = b[1] - a[1], c = Math.hypot(dx, dy);
+      if (c < 1e-9) return;
+      // Sagitta: how far the pointer is to the left of the chord's middle.
+      const sg = (-(dy / c) * (mx - (a[0] + b[0]) / 2) + (dx / c) * (my - (a[1] + b[1]) / 2));
+      // Near the chord it snaps straight.
+      const bulge = Math.abs(sg) * view.k < 5 ? 0 : Math.max(-4, Math.min(4, Math.round(((2 * sg) / c) * 1e4) / 1e4));
+      draftRef.current = setPt(cur, d.loop, d.edge, withBulge(a, bulge));
+      setDraft(draftRef.current);
     } else {
       d.moved = true;
       const [x, y] = snapPt(...toMm(px, py), { loop: d.loop, pt: d.pt });
-      setDraft((cur) => {
-        const moved = setPt(cur, d.loop, d.pt, movePt(cur[d.loop][d.pt], x, y));
-        // Alt drags freely; otherwise constraints and straight edges follow.
-        if (e.altKey) return moved;
-        return settle(moved, dims, { loop: d.loop, pt: d.pt }, d.start, true) ?? cur;
-      });
+      const cur = draftRef.current;
+      const p = cur[d.loop]?.[d.pt];
+      if (!p) return;
+      const moved = setPt(cur, d.loop, d.pt, movePt(p, x, y));
+      // Alt drags freely; otherwise constraints and straight edges follow.
+      draftRef.current = e.altKey ? moved : settle(moved, dims, { loop: d.loop, pt: d.pt }, d.start, true) ?? cur;
+      setDraft(draftRef.current);
     }
   };
 
@@ -453,15 +469,19 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     drag.current = null;
     setDragging(false);
     if (!d) return;
+    const final = draftRef.current;
     if (d.kind === 'bulge') {
-      if (d.moved) commit(draft, keepSatisfied(dims, draft), `bulge:${d.loop}:${d.edge}`);
+      if (!d.moved) return;
+      const kept = keepSatisfied(dims, final);
+      commit(final, kept, `bulge:${d.loop}:${d.edge}`);
+      if (kept.length < dims.length) setWarn('拖曳改了圓弧的彎度，鎖定的半徑或相切已解除');
       return;
     }
     if (d.kind === 'pt') {
       if (!d.moved) return;
       // Free (Alt) drags can break constraints: drop the ones that no longer hold.
-      const kept = keepSatisfied(dims, draft);
-      commit(draft, kept);
+      const kept = keepSatisfied(dims, final);
+      commit(final, kept);
       if (kept.length < dims.length) setWarn('自由拖曳改變了鎖定的尺寸或限制，那些已解除');
       return;
     }
@@ -511,7 +531,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   };
 
   const deletePoint = useCallback(() => {
-    if (!sel) return;
+    if (!sel || !draft[sel.loop]?.[sel.pt]) return;
     const old = draft[sel.loop];
     const lp = old.filter((_, i) => i !== sel.pt);
     if (lp.length) {
@@ -525,20 +545,24 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   const deleteLoop = (l: number) => {
     commit(draft.filter((_, j) => j !== l), dimsAfterLoopDelete(dims, l));
     setSel(null);
+    if (tool) setTool({ kind: tool.kind });
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.closest('input, textarea, select, [contenteditable]')) return;
+      // Mid-drag the point being dragged must stay put.
+      if (drag.current) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
         e.preventDefault();
         deletePoint();
       } else if (e.key === 'Escape') {
         if (tool) setTool(tool.first ? { kind: tool.kind } : null);
         else if (sel) setSel(null);
         else onClose();
-      } else if (e.key === 'Enter') onClose();
+      } else if (e.key === 'Enter' && !el.closest('button, a')) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -846,6 +870,10 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     if (k === 'mirror') {
       const h = hitEdge(px, py, true);
       if (!h) return false;
+      if (edgeLength(draft[h.loop], h.i) < 1e-6) {
+        setWarn('這條邊長度是 0，不能當鏡射線。');
+        return true;
+      }
       mirrorActive(mirrorLine({ loop: h.loop, edge: h.i }), { loop: h.loop, edge: h.i });
       setTool(null);
       return true;
@@ -1198,7 +1226,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
             <path key={`ref${i}`} d={path(r)} className="sk-ref" />
           ))}
           <path d={shapePath} className="sk-fill" fillRule="evenodd" />
-          {pickEdge && draft[pickEdge.loop] && (() => {
+          {pickEdge && draft[pickEdge.loop]?.[pickEdge.edge] && (() => {
             const lp = draft[pickEdge.loop];
             const [ax, ay] = toPx(lp[pickEdge.edge][0], lp[pickEdge.edge][1]);
             const q = lp[(pickEdge.edge + 1) % lp.length];

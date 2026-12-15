@@ -59,7 +59,11 @@ function parseStl(buf: ArrayBuffer): Float32Array | number[] {
   const dv = new DataView(buf);
   if (buf.byteLength >= 84) {
     const n = dv.getUint32(80, true);
-    if (84 + n * 50 === buf.byteLength) {
+    // Binary when the size fits the triangle count: exactly, or with trailing
+    // bytes if it doesn't read as text (many binary STLs say "solid" in the header).
+    const head = new TextDecoder().decode(buf.slice(0, Math.min(1024, buf.byteLength)));
+    const text = /^\s*solid/.test(head) && /facet\s+normal/.test(head);
+    if (n > 0 && 84 + n * 50 <= buf.byteLength && (84 + n * 50 === buf.byteLength || !text)) {
       const out = new Float32Array(n * 9);
       for (let i = 0; i < n; i++) {
         const o = 84 + i * 50 + 12; // skip the normal
@@ -164,8 +168,10 @@ function parseGlb(buf: ArrayBuffer): number[] {
         const P = read(prim.attributes.POSITION);
         const I = prim.indices !== undefined ? read(prim.indices) : null;
         const n = I ? I.count : P.count;
+        // A mirroring transform turns triangles inside out: swap two corners back.
+        const flip = m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]) < 0;
         for (let t = 0; t + 2 < n; t += 3) {
-          for (let c = 0; c < 3; c++) {
+          for (const c of flip ? [0, 2, 1] : [0, 1, 2]) {
             const vi = I ? I.get(t + c, 0) : t + c;
             const x = P.get(vi, 0), y = P.get(vi, 1), z = P.get(vi, 2);
             const X = m[0] * x + m[4] * y + m[8] * z + m[12];
@@ -178,7 +184,9 @@ function parseGlb(buf: ArrayBuffer): number[] {
     }
     for (const c of node.children ?? []) visit(c, m, depth + 1);
   };
-  const roots = g.scenes?.[g.scene ?? 0]?.nodes ?? (g.nodes ?? []).map((_, i) => i);
+  // No scene: start from the nodes nobody lists as a child (else children are drawn twice).
+  const kids = new Set((g.nodes ?? []).flatMap((n) => n.children ?? []));
+  const roots = g.scenes?.[g.scene ?? 0]?.nodes ?? (g.nodes ?? []).map((_, i) => i).filter((i) => !kids.has(i));
   for (const r of roots) visit(r, IDENTITY, 0);
   return out;
 }

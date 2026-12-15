@@ -124,10 +124,11 @@ export function roundLoop(loop: Loop, segPerTurn = 64): P2[] {
     }
   }
   // Drop consecutive duplicates (two roundings meeting at an edge's midpoint).
-  return out.filter((p, i) => {
-    const q = out[(i + out.length - 1) % out.length];
-    return i === 0 || Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6;
-  });
+  const same = (p: P2, q: P2) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= 1e-6;
+  const kept = out.filter((p, i) => i === 0 || !same(p, out[i - 1]));
+  // …and the last one coming back onto the first.
+  while (kept.length > 3 && same(kept[kept.length - 1], kept[0])) kept.pop();
+  return kept;
 }
 
 /**
@@ -138,7 +139,8 @@ export function sketchSection(M: ManifoldToplevel, loops: Loop[], maxSeg = 0): C
   let polys = loops.filter((l) => l.length >= 3).map((l) => roundLoop(l));
   if (maxSeg > 0) polys = polys.map((p) => densify(p, maxSeg));
   if (!polys.length) throw new Error('草圖至少要有一個三個點以上的輪廓');
-  return new M.CrossSection(polys, 'EvenOdd');
+  // ofPolygons, not `new`: the worker frees what static and instance methods make.
+  return M.CrossSection.ofPolygons(polys, 'EvenOdd');
 }
 
 function densify(poly: P2[], maxSeg: number): P2[] {
@@ -315,6 +317,20 @@ const tanEPts = (d: { loop: number; edge: number; end: 'start' | 'end' }, m: num
 };
 const expandRef = (r: PtRef, loops: Loop[]): PtRef[] => (r.loop < 0 ? [] : r.pt === CENTER ? (loops[r.loop] ?? []).map((_, pt) => ({ loop: r.loop, pt })) : [r]);
 
+/** d(bbox centre)/d(point) per axis: half to the lowest point(s), half to the highest (shared when tied). */
+function centreWeights(lp: Loop): [number, number][] {
+  const w = lp.map((): [number, number] => [0, 0]);
+  for (const a of [0, 1] as const) {
+    const vs = lp.map((p) => p[a]);
+    const lo = Math.min(...vs), hi = Math.max(...vs);
+    for (const v of [lo, hi]) {
+      const at = vs.flatMap((x, j) => (Math.abs(x - v) < 1e-9 ? [j] : []));
+      for (const j of at) w[j][a] += 0.5 / at.length;
+    }
+  }
+  return w;
+}
+
 /** Where a point reference is now (origin, a loop point, or a loop's centre). */
 export function refAt(loops: Loop[], r: PtRef): [number, number] {
   if (r.loop < 0) return [0, 0];
@@ -349,8 +365,8 @@ export function dimValid(d: Dim, loops: Loop[]): boolean {
   const okPt = (r: PtRef) =>
     !!r &&
     ((r.loop === -1 && r.pt === 0) ||
-      (Number.isInteger(r.pt) && r.pt >= 0 && r.pt < (loops[r.loop]?.length ?? 0)) ||
-      (r.pt === CENTER && (loops[r.loop]?.length ?? 0) >= 2));
+      (Number.isInteger(r.loop) && r.loop >= 0 && Number.isInteger(r.pt) && r.pt >= 0 && r.pt < (loops[r.loop]?.length ?? 0)) ||
+      (Number.isInteger(r.loop) && r.loop >= 0 && r.pt === CENTER && (loops[r.loop]?.length ?? 0) >= 2));
   const same = (a: PtRef, b: PtRef) => a.loop === b.loop && a.pt === b.pt;
   const fin = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   switch (d?.kind) {
@@ -361,7 +377,7 @@ export function dimValid(d: Dim, loops: Loop[]): boolean {
     case 'v':
       return okEdge(d);
     case 'angle':
-      return (loops[d.loop]?.length ?? 0) >= 3 && okPt(d) && fin(d.deg) && d.deg > 0 && d.deg < 360;
+      return (loops[d.loop]?.length ?? 0) >= 3 && okPt(d) && d.pt >= 0 && fin(d.deg) && d.deg > 0 && d.deg < 360;
     case 'par':
     case 'perp':
     case 'eq':
@@ -698,7 +714,12 @@ function arcTerms(d: ArcDim, P: SketchPt[][], orient: number[], plan?: ArcPlan):
   }
   const lead = plan.get(`${d.loop}.${d.edge}`) ?? d;
   // The leading rule holds by making the bulge; only a radius over a chord too long for it is left over.
-  if (lead === d && d.kind === 'tanE') return [];
+  if (lead === d && d.kind === 'tanE') {
+    // It holds by making the bulge — unless the bulge it needs is past the ±4 limit.
+    const b = ruleBulge(d, P, orient);
+    const miss = b === null ? null : ruleMiss(d, P, b);
+    return miss !== null && Math.abs(miss) > 1e-9 ? [{ refs: [], g: [], f: miss, mm }] : [];
+  }
   const fn = () => {
     const b = ruleBulge(lead, P, orient);
     return b === null ? null : ruleMiss(d, P, b);
@@ -1062,11 +1083,16 @@ export function freedom(loops0: Loop[], dims: Dim[], axis: AxisEdge[]): { dof: n
       const row = new Array(nv).fill(0);
       t.refs.forEach((r, i) => {
         if (r.loop < 0) return;
-        const pts = r.pt === CENTER ? loops[r.loop].map((_, j) => j) : [r.pt];
-        for (const j of pts) {
-          row[idx[r.loop][j]] += t.g[i][0] / pts.length;
-          row[idx[r.loop][j] + 1] += t.g[i][1] / pts.length;
-        }
+        // A centre is the bounding box's: it moves with the extreme points only.
+        const w = r.pt === CENTER ? centreWeights(loops[r.loop]) : null;
+        if (!w) {
+          row[idx[r.loop][r.pt]] += t.g[i][0];
+          row[idx[r.loop][r.pt] + 1] += t.g[i][1];
+        } else
+          w.forEach(([wx, wy], j) => {
+            row[idx[r.loop][j]] += t.g[i][0] * wx;
+            row[idx[r.loop][j] + 1] += t.g[i][1] * wy;
+          });
       });
       if (row.some((v) => Math.abs(v) > 1e-12)) rows.push(row);
     }

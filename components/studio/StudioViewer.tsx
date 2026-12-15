@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls, TransformControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -63,15 +63,17 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
   const proxy = useRef<THREE.Group>(null);
   const shape = local.find((l) => l.bodyId === selected) ?? null;
 
-  // Keep the proxy where the body is (after undo, numeric edits, …).
-  useEffect(() => {
+  const shown = !!shape && !picking;
+  // Keep the proxy where the body is (after undo, numeric edits, …), and put
+  // it there when it mounts (its shape arrives after the body, picking ends).
+  useLayoutEffect(() => {
     const g = proxy.current;
     if (!g || !body) return;
     g.position.set(...body.pos);
     g.rotation.order = 'ZYX'; // Manifold rotates about X, then Y, then Z
     g.rotation.set(body.rot[0] * DEG, body.rot[1] * DEG, body.rot[2] * DEG);
     g.scale.set(...body.scale);
-  }, [body]);
+  }, [body, shown]);
 
   const click = (id: string) => (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();

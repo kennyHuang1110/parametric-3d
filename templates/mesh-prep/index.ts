@@ -171,7 +171,8 @@ export default defineTemplate({
     const w0 = fb.max[0] - fb.min[0] + 2 * v.margin;
     if (hasText) {
       const lb = label.bounds();
-      const kk = Math.min(1, (w0 - 4) / (lb.max[0] - lb.min[0]));
+      // Never zero or negative (a narrow model with no margin would mirror the text).
+      const kk = Math.max(0.05, Math.min(1, (w0 - 4) / (lb.max[0] - lb.min[0])));
       label = label.translate([-(lb.min[0] + lb.max[0]) / 2, -(lb.min[1] + lb.max[1]) / 2]).scale([kk, kk]);
       textD = (lb.max[1] - lb.min[1]) * kk + 4;
     }

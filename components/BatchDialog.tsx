@@ -69,12 +69,15 @@ export default function BatchDialog({ template, base, presets, bed, printerName,
     const files: Record<string, Uint8Array> = {};
     const report: (string | number)[][] = [['line', 'name', 'status', 'size_mm', 'volume_cm3', 'grams', 'message']];
     const out: RowResult[] = [];
+    // A cell starting with = + - @ would run as a formula in a spreadsheet.
+    const cell = (v: string) => (/^[=+\-@]/.test(v) ? `'${v}` : v);
     const push = (r: RowResult, extra: (string | number)[] = ['', '', '']) => {
       out.push(r);
-      report.push([r.line, r.name, r.status, ...extra, r.message]);
+      report.push([r.line, cell(r.name), r.status, ...extra, cell(r.message)]);
       setResults([...out]);
     };
 
+    try {
     for (let i = 0; i < parsed.rows.length; i++) {
       if (cancelled.current) break;
       setProgress([i, parsed.rows.length]);
@@ -93,8 +96,13 @@ export default function BatchDialog({ template, base, presets, bed, printerName,
         push({ line: row.line, name: row.name, status: 'error', message: r.error });
         continue;
       }
-      const blob = format === 'stl' ? toBinaryStl(r.parts) : to3mf(r.parts);
-      files[`${row.name}.${format}`] = new Uint8Array(await blob.arrayBuffer());
+      try {
+        const blob = format === 'stl' ? toBinaryStl(r.parts) : to3mf(r.parts);
+        files[`${row.name}.${format}`] = new Uint8Array(await blob.arrayBuffer());
+      } catch (e) {
+        push({ line: row.line, name: row.name, status: 'error', message: `匯出失敗：${e instanceof Error ? e.message : String(e)}` });
+        continue;
+      }
 
       const warnings = [...row.warnings];
       // Per object, like the editor: split pieces are placed on the bed separately.
@@ -112,8 +120,11 @@ export default function BatchDialog({ template, base, presets, bed, printerName,
         [r.stats.size.map((s) => s.toFixed(2)).join('x'), (r.stats.volume / 1000).toFixed(2), grams.toFixed(1)],
       );
     }
-    setProgress(null);
-    setRunning(false);
+    } finally {
+      // Never leave the dialog locked (it can't be closed while running).
+      setProgress(null);
+      setRunning(false);
+    }
 
     const count = Object.keys(files).length;
     if (count === 0) {

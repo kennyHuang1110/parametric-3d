@@ -1,4 +1,4 @@
-import { errorResponse, readThumbnail, writeThumbnail } from '@/lib/server/store';
+import { assertBodySize, assertSameOrigin, errorResponse, MAX_THUMB_BYTES, readThumbnail, writeThumbnail } from '@/lib/server/store';
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -23,6 +23,8 @@ export async function GET(_req: Request, { params }: Ctx) {
 /** Body: raw PNG bytes. */
 export async function PUT(req: Request, { params }: Ctx) {
   try {
+    assertSameOrigin(req, 'image/png');
+    assertBodySize(req, MAX_THUMB_BYTES);
     const { id } = await params;
     await writeThumbnail(id, new Uint8Array(await req.arrayBuffer()));
     return new Response(null, { status: 204 });

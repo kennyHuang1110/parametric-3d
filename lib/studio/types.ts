@@ -6,7 +6,8 @@
  * Every shape's local origin is the centre of its footprint at its bottom
  * (z = 0), so a new body sits on the bed and rotates about its base.
  */
-import type { Values } from '../template';
+import { normalizeValues, type Values } from '../template';
+import { SHAPE_SCHEMAS } from './schemas';
 import { cleanDims, rectLoop, type Dim, type Loop } from './sketch';
 
 export type Vec3 = [number, number, number];
@@ -136,42 +137,72 @@ export function normalizeProject(x: unknown): Project | null {
   if (!x || typeof x !== 'object' || !Array.isArray((x as Project).bodies)) return null;
   const bodies: Body[] = [];
   for (const b of (x as Project).bodies) {
-    if (!b || typeof b !== 'object' || !b.shape || !(b.shape.kind in SHAPE_LABELS)) continue;
+    if (!b || typeof b !== 'object' || !b.shape || typeof b.shape !== 'object' || !own(SHAPE_LABELS, b.shape.kind)) continue;
     const base = makeBody(b.shape.kind, bodies);
-    const vec = (v: unknown, d: Vec3): Vec3 =>
-      Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(n)) ? (v as Vec3) : d;
     bodies.push({
       ...base,
       ...b,
       id: typeof b.id === 'string' ? b.id : base.id,
-      op: b.op in OP_LABELS ? b.op : 'add',
-      shape: cleanShape({ ...defaultShape(b.shape.kind), ...b.shape } as Shape),
+      name: typeof b.name === 'string' ? b.name : base.name,
+      color: typeof b.color === 'string' && /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : base.color,
+      hidden: b.hidden === true,
+      op: own(OP_LABELS, b.op) ? b.op : 'add',
+      shape: cleanShape(b.shape),
       pos: vec(b.pos, [0, 0, 0]),
       rot: vec(b.rot, [0, 0, 0]),
       scale: vec(b.scale, [1, 1, 1]),
-      pattern: b.pattern && ['none', 'linear', 'circular'].includes(b.pattern.kind) ? b.pattern : { kind: 'none' },
+      pattern: cleanPattern(b.pattern),
       mirror: ['none', 'x', 'y', 'z'].includes(b.mirror) ? b.mirror : 'none',
     });
   }
   return { version: 1, bodies };
 }
 
-function cleanShape(s: Shape): Shape {
+/** Own keys only ("toString" is in every object). */
+const own = (o: object, k: unknown): boolean => typeof k === 'string' && Object.hasOwn(o, k);
+const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const vec = (v: unknown, d: Vec3): Vec3 => (Array.isArray(v) && v.length === 3 && v.every(fin) ? (v as Vec3) : d);
+
+/** Copies: every field checked (a missing step or centre would break the build), counts kept sane. */
+function cleanPattern(p: unknown): Pattern {
+  const q = (p ?? {}) as Record<string, unknown>;
+  const n = fin(q.n) ? Math.round(Math.min(100, Math.max(2, q.n))) : 3;
+  if (q.kind === 'linear') return { kind: 'linear', n, step: vec(q.step, [20, 0, 0]) };
+  if (q.kind === 'circular') {
+    const c = Array.isArray(q.center) && q.center.length === 2 && q.center.every(fin) ? (q.center as [number, number]) : [0, 0];
+    return { kind: 'circular', n, angle: fin(q.angle) ? Math.min(360, Math.max(-360, q.angle)) : 360, center: c as [number, number] };
+  }
+  return { kind: 'none' };
+}
+
+/** A saved shape with every field checked against its schema (numbers in range, known options). */
+function cleanShape(raw: Shape): Shape {
+  const kind = raw.kind;
+  if (kind === 'template') {
+    const r = raw as Partial<Extract<Shape, { kind: 'template' }>>;
+    const values = r.values && typeof r.values === 'object' && !Array.isArray(r.values) ? r.values : {};
+    return { kind, templateId: typeof r.templateId === 'string' ? r.templateId : 'storage-box', values };
+  }
+  const fields = normalizeValues(SHAPE_SCHEMAS[kind], raw as unknown as Partial<Values>);
+  const s = { ...defaultShape(kind), ...fields } as Shape;
   if (s.kind !== 'sketch') return s;
-  const loops = (Array.isArray(s.loops) ? s.loops : [])
-    .filter(Array.isArray)
+  const r = raw as Partial<Extract<Shape, { kind: 'sketch' }>>;
+  // Dropping a bad point or loop renumbers the rest: then the constraints can't be trusted.
+  let dropped = !Array.isArray(r.loops);
+  const loops = (Array.isArray(r.loops) ? r.loops : [])
+    .filter((l) => Array.isArray(l) || !(dropped = true))
     .map((l) =>
       l
-        .filter((p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+        .filter((p) => (Array.isArray(p) && p.length >= 2 && fin(p[0]) && fin(p[1])) || !(dropped = true))
         .map((p) => {
-          const r = Number.isFinite(p[2]) && p[2] > 0 ? p[2] : 0;
+          const r = fin(p[2]) && p[2] > 0 ? p[2] : 0;
           // Arc edges: a bulge, kept within ±4 (an arc of about 300°).
-          const b = Number.isFinite(p[3]) && p[3] !== 0 ? Math.max(-4, Math.min(4, p[3])) : 0;
+          const b = fin(p[3]) && p[3] !== 0 ? Math.max(-4, Math.min(4, p[3])) : 0;
           return (b ? [p[0], p[1], r, b] : [p[0], p[1], r]) as Loop[number];
         }),
     )
-    .filter((l) => l.length > 0);
+    .filter((l) => l.length > 0 || !(dropped = true));
   const ok = loops.length > 0;
-  const dims = ok ? cleanDims(s.dims, loops) : [];
+  const dims = ok && !dropped ? cleanDims(r.dims, loops) : [];
   return { ...s, loops: ok ? loops : [rectLoop(30, 20)], dims };
 }

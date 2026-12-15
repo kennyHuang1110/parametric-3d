@@ -45,15 +45,27 @@ function initial(): Project {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
-function save(p: Project) {
+let unsaved: Project | null = null;
+function flush() {
   if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(p));
-    } catch {
-      /* quota: keep working in memory */
-    }
-  }, 400);
+  saveTimer = null;
+  if (!unsaved) return;
+  try {
+    localStorage.setItem(KEY, JSON.stringify(unsaved));
+  } catch {
+    /* quota: keep working in memory */
+  }
+  unsaved = null;
+}
+function save(p: Project) {
+  unsaved = p;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush, 400);
+}
+// Closing or hiding the tab right after an edit still keeps it.
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush());
 }
 
 export const useStudio = create<StudioState>((set, get) => ({

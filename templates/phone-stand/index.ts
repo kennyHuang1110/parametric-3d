@@ -69,7 +69,7 @@ export default defineTemplate({
     const topBack: [number, number] = [top[0] + PLANK * n[0], top[1] + PLANK * n[1]];
     const yEnd = topBack[0] + 4;
 
-    const poly = (pts: [number, number][]) => new CS([pts]);
+    const poly = (pts: [number, number][]) => CS.ofPolygons([pts]);
     const front = poly([[0, 0], [y0, 0], [y0, seat], [yGroove, seat], [yGroove, lipTop], [yLip, lipTop], [yLip, BASE], [0, BASE]]);
     const brace = poly([[y0, 0], [yEnd, 0], topBack, top, [y0, seat]]);
     // Hollow the brace, keeping walls WALL thick and the base solid.

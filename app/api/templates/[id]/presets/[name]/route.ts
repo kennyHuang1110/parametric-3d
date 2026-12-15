@@ -1,9 +1,10 @@
-import { deletePreset, errorResponse } from '@/lib/server/store';
+import { assertSameOrigin, deletePreset, errorResponse } from '@/lib/server/store';
 
 type Ctx = { params: Promise<{ id: string; name: string }> };
 
-export async function DELETE(_req: Request, { params }: Ctx) {
+export async function DELETE(req: Request, { params }: Ctx) {
   try {
+    assertSameOrigin(req);
     const { id, name } = await params;
     await deletePreset(id, name);
     return new Response(null, { status: 204 });

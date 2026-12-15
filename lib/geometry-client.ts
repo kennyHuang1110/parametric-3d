@@ -7,13 +7,46 @@ import type { Project } from './studio/types';
 import type { Values } from './template';
 
 let api: Comlink.Remote<GeometryApi> | null = null;
+let worker: Worker | null = null;
+/** Rejects when the current worker dies, so calls in flight don't wait forever. */
+let dead: Promise<never> = new Promise(() => {});
+let kill: (e: Error) => void = () => {};
+
+function resetWorker(reason: Error) {
+  worker?.terminate();
+  worker = null;
+  api = null;
+  kill(reason);
+}
 
 function getApi() {
   if (!api) {
-    const worker = new Worker(new URL('./geometry.worker.ts', import.meta.url), { type: 'module' });
-    api = Comlink.wrap<GeometryApi>(worker);
+    const w = new Worker(new URL('./geometry.worker.ts', import.meta.url), { type: 'module' });
+    worker = w;
+    dead = new Promise<never>((_, reject) => (kill = reject));
+    dead.catch(() => {});
+    const fail = () => worker === w && resetWorker(new Error('計算程序意外停止，已重新啟動，請再試一次'));
+    w.addEventListener('error', fail);
+    w.addEventListener('messageerror', fail);
+    api = Comlink.wrap<GeometryApi>(w);
   }
   return api;
+}
+
+/**
+ * Run a worker call; if the worker dies (or the WASM runtime aborts, e.g. out
+ * of memory, which leaves it unusable) the call fails and the next one starts
+ * a fresh worker.
+ */
+async function call<T>(fn: (a: Comlink.Remote<GeometryApi>) => Promise<T>): Promise<T> {
+  const a = getApi();
+  try {
+    return await Promise.race([fn(a), dead]);
+  } catch (e) {
+    const msg = e instanceof Error ? `${e.name} ${e.message}` : String(e);
+    if (api === a && /RuntimeError|Aborted|unreachable|out of memory|memory access/i.test(msg)) resetWorker(e instanceof Error ? e : new Error(msg));
+    throw e;
+  }
 }
 
 /**
@@ -30,7 +63,7 @@ export function createBuilder(onResult: (r: BuildResult) => void) {
     const job = pending;
     pending = null;
     try {
-      const r = await getApi().build(job.id, job.values);
+      const r = await call<BuildResult>((a) => a.build(job.id, job.values));
       // Builds run one at a time, so results always arrive in order; show each
       // one so the preview keeps moving while a slider is dragged.
       onResult(r);
@@ -58,7 +91,7 @@ export function createSceneBuilder(onResult: (r: SceneResult) => void) {
     const job = pending;
     pending = null;
     try {
-      onResult(await getApi().buildScene(job.project, job.focus));
+      onResult(await call<SceneResult>((a) => a.buildScene(job.project, job.focus)));
     } catch (e) {
       onResult({ ok: false, error: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -74,10 +107,10 @@ export function createSceneBuilder(onResult: (r: SceneResult) => void) {
 
 /** Printability checks for a preview build (null if it is no longer the latest). */
 export function analyzeBuild(buildId: number, opts: CheckOptions): Promise<AnalysisResult | null> {
-  return getApi().analyze(buildId, opts);
+  return call<AnalysisResult | null>((a) => a.analyze(buildId, opts));
 }
 
 /** One-off build that leaves the preview's cached mesh alone (batch export). */
 export function buildOnce(id: string, values: Values): Promise<BuildResult> {
-  return getApi().build(id, values, { cache: false });
+  return call<BuildResult>((a) => a.build(id, values, { cache: false }));
 }

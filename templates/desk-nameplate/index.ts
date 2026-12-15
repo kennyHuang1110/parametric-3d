@@ -30,7 +30,12 @@ export default defineTemplate({
     ...paletteParams,
   },
 
-  validate: (v) => (v.name.trim() || v.title.trim() ? true : '名字和職稱至少要有一個'),
+  validate: (v) => {
+    if (!v.name.trim() && !v.title.trim()) return '名字和職稱至少要有一個';
+    // Narrower than this leaves no room for the text margins or the holder.
+    if (v.width > 0 && v.width < 40) return '寬度要填 0（自動）或至少 40 mm';
+    return true;
+  },
 
   build: ({ v, M, text }) => {
     const { CrossSection: CS } = M;
@@ -68,7 +73,7 @@ export default defineTemplate({
     const L = W - 10;
     const slotW = PLATE_T + SLOT_FIT;
     const t = (v.tilt * Math.PI) / 180;
-    const prof = new CS([[[0, 0], [HOLDER_D, 0], [HOLDER_D - 6, HOLDER_H], [6, HOLDER_H]]]);
+    const prof = CS.ofPolygons([[[0, 0], [HOLDER_D, 0], [HOLDER_D - 6, HOLDER_H], [6, HOLDER_H]]]);
     // Slot: centred at the top, INSERT deep along the lean, leaning toward +y (back).
     const base: [number, number] = [HOLDER_D / 2 - (INSERT * Math.sin(t)) / 2, HOLDER_H - INSERT * Math.cos(t)];
     const along: [number, number] = [Math.sin(t), Math.cos(t)];
@@ -77,7 +82,7 @@ export default defineTemplate({
       base[0] + along[0] * s + across[0] * a,
       base[1] + along[1] * s + across[1] * a,
     ];
-    const slot = new CS([[corner(0, -slotW / 2), corner(0, slotW / 2), corner(INSERT + 10, slotW / 2), corner(INSERT + 10, -slotW / 2)]]);
+    const slot = CS.ofPolygons([[corner(0, -slotW / 2), corner(0, slotW / 2), corner(INSERT + 10, slotW / 2), corner(INSERT + 10, -slotW / 2)]]);
     const holder = prof
       .subtract(slot)
       .extrude(L)

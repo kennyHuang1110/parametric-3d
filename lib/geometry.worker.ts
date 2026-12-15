@@ -31,6 +31,8 @@ function loadManifold() {
     M.setup();
     return { M, track: instrument(M) };
   })();
+  // A failed download is retried on the next build instead of breaking every build.
+  ready.catch(() => (ready = null));
   return ready;
 }
 
@@ -62,9 +64,16 @@ function instrument(M: ManifoldToplevel) {
       };
     }
   };
+  // Instance methods live on the embind base prototype, not on the class's
+  // own prototype: wrap the whole chain (each level once).
+  const seen = new Set<object>();
   for (const C of classes) {
     wrapAll(C as unknown as Record<string, unknown>);
-    wrapAll(C.prototype as unknown as Record<string, unknown>);
+    for (let p: object | null = C.prototype; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+      if (seen.has(p)) continue;
+      seen.add(p);
+      wrapAll(p as Record<string, unknown>);
+    }
   }
 
   return (fn: () => void) => {

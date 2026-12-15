@@ -34,7 +34,10 @@ export function parseBatch(
   const cols: (string | null)[] = [];
   const unknown: string[] = [];
   header.forEach((h, i) => {
-    if (NAME_COLUMNS.includes(h.toLowerCase())) {
+    // A file-name column, unless it's a parameter of that name (five templates
+    // have a "name" text). Older template CSVs had "name" twice: the first is the file name.
+    const isParam = Object.hasOwn(schema, h) && !(nameCol < 0 && header.indexOf(h, i + 1) > i);
+    if (nameCol < 0 && !isParam && NAME_COLUMNS.includes(h.toLowerCase())) {
       nameCol = i;
       cols.push(null);
       return;
@@ -122,5 +125,6 @@ function parseCell(def: ParamDef, raw: string): { value: Values[string]; warning
 export function batchTemplate(schema: ParamSchema, variants: { name: string; values: Values }[]) {
   // Images stay as in the editor; a data URL in a spreadsheet cell helps no one.
   const keys = Object.keys(schema).filter((k) => schema[k].type !== 'image' && schema[k].type !== 'mesh');
-  return toCsv([['name', ...keys], ...variants.map((v) => [v.name, ...keys.map((k) => v.values[k] ?? '')])]);
+  // "檔名" for the file name: "name" is a parameter in some templates.
+  return toCsv([['檔名', ...keys], ...variants.map((v) => [v.name, ...keys.map((k) => v.values[k] ?? '')])]);
 }

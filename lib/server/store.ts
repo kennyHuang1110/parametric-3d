@@ -81,7 +81,7 @@ export async function savePreset(
 
   const preset: Preset = {
     name,
-    note: typeof input.note === 'string' && input.note.trim() ? input.note.trim() : undefined,
+    note: typeof input.note === 'string' && input.note.trim() ? [...input.note.trim()].slice(0, 500).join('') : undefined,
     values: normalizeValues(template.params, input.values as Values),
     updatedAt: new Date().toISOString(),
   };
@@ -141,6 +141,35 @@ export async function writeThumbnail(id: string, data: Uint8Array) {
   if (!PNG_MAGIC.every((b, i) => data[i] === b)) throw new StoreError('縮圖必須是 PNG', 415);
   await fs.writeFile(path.join(dir, 'thumbnail.png'), data);
 }
+
+/**
+ * Writes come only from this app's own pages: another site open in the same
+ * browser could otherwise POST to localhost (a text/plain form needs no preflight).
+ */
+export function assertSameOrigin(req: Request, contentType?: string) {
+  const site = req.headers.get('sec-fetch-site');
+  if (site && site !== 'same-origin' && site !== 'none') throw new StoreError('不接受其他網站的請求', 403);
+  const origin = req.headers.get('origin');
+  if (origin) {
+    let host: string | null = null;
+    try {
+      host = new URL(origin).host;
+    } catch {
+      /* "null" or junk */
+    }
+    if (host !== req.headers.get('host')) throw new StoreError('不接受其他網站的請求', 403);
+  }
+  if (contentType && !(req.headers.get('content-type') ?? '').toLowerCase().startsWith(contentType)) {
+    throw new StoreError(`內容格式要是 ${contentType}`, 415);
+  }
+}
+
+/** Refuse a body over the limit before reading it, when its size is declared. */
+export function assertBodySize(req: Request, max: number) {
+  const n = Number(req.headers.get('content-length'));
+  if (Number.isFinite(n) && n > max) throw new StoreError('內容太大', 413);
+}
+export const MAX_THUMB_BYTES = MAX_THUMB;
 
 export function errorResponse(e: unknown) {
   if (e instanceof StoreError) return Response.json({ error: e.message }, { status: e.status });

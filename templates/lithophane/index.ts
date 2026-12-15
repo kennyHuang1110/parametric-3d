@@ -63,7 +63,11 @@ export default defineTemplate({
     for (let i = nx - 1; i > 0; i--) perimeter.push((ny - 1) * nx + i);
     for (let j = ny - 1; j > 0; j--) perimeter.push(j * nx);
 
-    const verts = new Float32Array((top + perimeter.length + 1) * 3);
+    // Flat: the bottom is a fan around a centre point. Curved: warping only
+    // moves vertices, so fan triangles would become chords cutting across the
+    // arc (a wedge of plastic behind the image): the bottom is a grid like the top.
+    const curved = v.curve > 0;
+    const verts = new Float32Array((top + (curved ? top : perimeter.length + 1)) * 3);
     for (let j = 0; j < ny; j++) {
       for (let i = 0; i < nx; i++) {
         const k = (j * nx + i) * 3;
@@ -72,28 +76,29 @@ export default defineTemplate({
         verts[k + 2] = thickness(i * dx, j * dy);
       }
     }
-    perimeter.forEach((g, n) => {
-      const k = (top + n) * 3;
-      verts[k] = verts[g * 3];
-      verts[k + 1] = verts[g * 3 + 1];
-      verts[k + 2] = 0;
-    });
+    if (curved) {
+      for (let g = 0; g < top; g++) verts.set([verts[g * 3], verts[g * 3 + 1], 0], (top + g) * 3);
+    } else {
+      perimeter.forEach((g, n) => verts.set([verts[g * 3], verts[g * 3 + 1], 0], (top + n) * 3));
+      verts.set([W / 2, H / 2, 0], (top + perimeter.length) * 3);
+    }
     const centre = top + perimeter.length;
-    verts.set([W / 2, H / 2, 0], centre * 3);
+    const bottomOf = (n: number) => (curved ? top + perimeter[n] : top + n);
 
     const tris: number[] = [];
     for (let j = 0; j < ny - 1; j++) {
       for (let i = 0; i < nx - 1; i++) {
         const a = j * nx + i, b = a + 1, c = a + nx + 1, d = a + nx;
         tris.push(a, b, c, a, c, d);
+        if (curved) tris.push(top + a, top + c, top + b, top + a, top + d, top + c); // bottom, facing down
       }
     }
     const P = perimeter.length;
     for (let n = 0; n < P; n++) {
       const ta = perimeter[n], tb = perimeter[(n + 1) % P];
-      const ba = top + n, bb = top + ((n + 1) % P);
+      const ba = bottomOf(n), bb = bottomOf((n + 1) % P);
       tris.push(ba, bb, tb, ba, tb, ta); // side wall, outward
-      tris.push(centre, bb, ba); // bottom, facing down
+      if (!curved) tris.push(centre, bb, ba); // bottom, facing down
     }
 
     let solid = M.Manifold.ofMesh(
