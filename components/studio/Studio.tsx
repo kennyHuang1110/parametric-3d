@@ -40,6 +40,7 @@ import printers from '@/config/printers.json';
 import ParamPanel, { type Formulas } from '../ParamPanel';
 import PrintPanel from '../PrintPanel';
 import ColorPanel from './ColorPanel';
+import { bundleProject, unpackAssets } from '@/lib/studio/bundle';
 import { colorBands, layerFrom } from '@/lib/studio/colors';
 import type { Focus } from '../FocusMarker';
 
@@ -92,6 +93,12 @@ export default function Studio() {
   const sketchBody = project.bodies.find((b) => b.id === sketching && b.shape.kind === 'sketch') ?? null;
   const [print, setPrint] = useState<PrintSettings>(() => normalizePrint(readJson('p3d:print') ?? {}));
   const fileRef = useRef<HTMLInputElement>(null);
+  const [fileMsg, setFileMsg] = useState<string | null>(null);
+  useEffect(() => {
+    if (!fileMsg) return;
+    const t = setTimeout(() => setFileMsg(null), 6000);
+    return () => clearTimeout(t);
+  }, [fileMsg]);
 
   const build = useMemo(
     () =>
@@ -279,18 +286,33 @@ export default function Studio() {
     setSketching(useStudio.getState().selected);
   };
 
-  const exportProject = () =>
-    downloadBlob(new Blob([JSON.stringify(project, null, 1)], { type: 'application/json' }), `${stamp()}.p3d.json`);
+  /** Saved with its imported model files packed in, so it opens on another computer. */
+  const exportProject = async () => {
+    const { file, missing, count } = await bundleProject(project);
+    downloadBlob(new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' }), `${stamp()}.p3d.json`);
+    setFileMsg(
+      missing.length
+        ? `已存檔，但這個瀏覽器裡沒有「${missing.join('、')}」，那些模型沒有一起存`
+        : count
+          ? `已存檔（含 ${count} 個模型檔；圖片本來就在專案裡）`
+          : '已存檔',
+    );
+  };
   const importProject = async (file: File | undefined) => {
     if (!file) return;
+    let raw: unknown;
     try {
-      const p = normalizeProject(JSON.parse(await file.text()));
-      if (!p) throw new Error();
-      s.load(p);
-      setFitKey((n) => n + 1);
+      raw = JSON.parse(await file.text());
     } catch {
-      setError('看不懂這個專案檔');
+      return setError('看不懂這個專案檔');
     }
+    const p = normalizeProject(raw);
+    if (!p) return setError('看不懂這個專案檔');
+    // Models packed in the file go into this browser before the first build looks for them.
+    const { stored, bad } = await unpackAssets(raw);
+    s.load(p);
+    setFitKey((n) => n + 1);
+    setFileMsg(bad.length ? `有 ${bad.length} 個模型檔損毀：${bad.join('、')}` : stored ? `已開啟，還原 ${stored} 個模型檔` : '已開啟');
   };
 
   return (
@@ -319,7 +341,12 @@ export default function Studio() {
           <button type="button" className="secondary" onClick={() => fileRef.current?.click()}>
             開啟專案…
           </button>
-          <button type="button" className="secondary" onClick={exportProject} disabled={!project.bodies.length}>
+          {fileMsg && (
+            <span className="muted file-msg" role="status">
+              {fileMsg}
+            </span>
+          )}
+          <button type="button" className="secondary" onClick={() => void exportProject()} disabled={!project.bodies.length}>
             存成專案檔
           </button>
           <input
