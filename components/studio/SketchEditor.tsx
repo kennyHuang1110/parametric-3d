@@ -2,7 +2,17 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  arcInfo,
+  arcPoints,
   axisEdges,
+  bulgeForRadius,
+  bulgeOf,
+  freedom,
+  mirrorJoin,
+  mirrorLoop,
+  movePt,
+  splitArc,
+  type Mirror,
   circleLoop,
   closestOnSegment,
   CENTER,
@@ -58,12 +68,18 @@ type View = { cx: number; cy: number; k: number }; // centre in mm, px per mm
 type Sel = { loop: number; pt: number } | null;
 type Drag =
   | { kind: 'pt'; loop: number; pt: number; moved: boolean; start: Loop[] }
+  /** Dragging an arc edge's middle handle: the arc through both ends and the pointer. */
+  | { kind: 'bulge'; loop: number; edge: number; moved: boolean }
   | { kind: 'pan'; sx: number; sy: number; view: View; moved: boolean }
   | null;
 /** The inline number box on the drawing: a constraint's value or a corner radius. */
-type Inline = { kind: 'dim'; dim: Dim; replace?: number; x: number; y: number } | { kind: 'r'; loop: number; pt: number; x: number; y: number } | null;
+type Inline =
+  | { kind: 'dim'; dim: Dim; replace?: number; x: number; y: number }
+  | { kind: 'r'; loop: number; pt: number; x: number; y: number }
+  | { kind: 'arcR'; loop: number; edge: number; x: number; y: number }
+  | null;
 /** A constraint tool waiting for clicks (pair tools remember the first pick). */
-type ToolKind = Exclude<DimKind, 'len' | 'sym'> | 'symY' | 'symX';
+type ToolKind = Exclude<DimKind, 'len' | 'sym'> | 'symY' | 'symX' | 'arc' | 'mirror';
 type Tool = { kind: ToolKind; first?: EdgeRef | PtRef; second?: PtRef } | null;
 
 const HIT = 9; // px
@@ -227,12 +243,23 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     if (off) fit(loops);
   };
 
+  // How pinned down the sketch is (straight edges count where a drag keeps them, i.e. loops with constraints).
+  // Not recomputed mid-drag.
+  const dofRef = useRef<{ dof: number; free: boolean[][] }>({ dof: 0, free: [] });
+  const dof = useMemo(() => {
+    if (dragging) return dofRef.current;
+    const tied = new Set(dims.flatMap((d) => dimLoops(d, draft)));
+    dofRef.current = freedom(draft, dims, axisEdges(draft).filter((e) => tied.has(e.loop)));
+    return dofRef.current;
+  }, [draft, dims, dragging]);
+
   const commit = (loops: Loop[], nextDims: Dim[] = dims, key?: string) => {
     setDraft(loops);
     setDims(nextDims);
     setWarn(null);
     onChange({ loops, dims: nextDims }, key);
   };
+  const withBulge = (p: SketchPt, b: number): SketchPt => (b ? [p[0], p[1], p[2], b] : [p[0], p[1], p[2]]);
   const setPt = (loops: Loop[], l: number, i: number, p: SketchPt) => loops.map((lp, li) => (li === l ? lp.map((q, qi) => (qi === i ? p : q)) : lp));
   const ptAt = (r: PtRef) => refAt(draft, r);
   /** Foot of the perpendicular from p onto the line through an edge. */
@@ -327,15 +354,33 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     draft.forEach((lp, l) => {
       if (!anyLoop && l !== active) return;
       for (let i = 0; i < edgeCount(lp.length); i++) {
-        const a = toPx(lp[i][0], lp[i][1]), b = toPx(lp[(i + 1) % lp.length][0], lp[(i + 1) % lp.length][1]);
-        const c = closestOnSegment([px, py], a, b);
-        if (c.dist < bd && (anyLoop || (c.t > 0.05 && c.t < 0.95))) {
-          bd = c.dist;
-          best = { loop: l, i, q: c.q };
+        // An arc edge is tested along its curve.
+        const nxt = lp[(i + 1) % lp.length];
+        const seq = [[lp[i][0], lp[i][1]] as [number, number], ...arcPoints(lp[i], nxt, bulgeOf(lp[i]), 48), [nxt[0], nxt[1]] as [number, number]].map((p) => toPx(...p));
+        for (let k = 0; k + 1 < seq.length; k++) {
+          const c = closestOnSegment([px, py], seq[k], seq[k + 1]);
+          const t = (k + c.t) / (seq.length - 1);
+          if (c.dist < bd && (anyLoop || (t > 0.05 && t < 0.95))) {
+            bd = c.dist;
+            best = { loop: l, i, q: c.q };
+          }
         }
       }
     });
     return best as { loop: number; i: number; q: [number, number] } | null;
+  };
+
+  /** The middle handle of an arc edge of the active loop under the pointer (its edge index). */
+  const hitApex = (px: number, py: number): number | null => {
+    const lp = draft[active];
+    if (!lp) return null;
+    for (let i = 0; i < edgeCount(lp.length); i++) {
+      const k = arcInfo(lp[i], lp[(i + 1) % lp.length], bulgeOf(lp[i]));
+      if (!k) continue;
+      const [ax, ay] = toPx(...k.apex);
+      if (Math.hypot(ax - px, ay - py) <= HIT) return i;
+    }
+    return null;
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
@@ -344,6 +389,12 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     (e.target as Element).setPointerCapture?.(e.pointerId);
     if (tool && e.button === 0 && toolClick(px, py)) return;
     if (!tool && e.button === 0 && !e.shiftKey) {
+      const ap = hitApex(px, py);
+      if (ap !== null && !hitPoint(px, py)) {
+        drag.current = { kind: 'bulge', loop: active, edge: ap, moved: false };
+        setDragging(true);
+        return;
+      }
       const h = hitPoint(px, py);
       if (h) {
         setActive(h.loop);
@@ -366,11 +417,24 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
       d.moved = true;
       userMoved.current = true;
       setView({ ...d.view, cx: d.view.cx - (px - d.sx) / d.view.k, cy: d.view.cy + (py - d.sy) / d.view.k });
+    } else if (d.kind === 'bulge') {
+      d.moved = true;
+      const [mx, my] = toMm(px, py);
+      setDraft((cur) => {
+        const lp = cur[d.loop], a = lp[d.edge], b = lp[(d.edge + 1) % lp.length];
+        const dx = b[0] - a[0], dy = b[1] - a[1], c = Math.hypot(dx, dy);
+        if (c < 1e-9) return cur;
+        // Sagitta: how far the pointer is to the left of the chord's middle.
+        const sg = (-(dy / c) * (mx - (a[0] + b[0]) / 2) + (dx / c) * (my - (a[1] + b[1]) / 2));
+        // Near the chord it snaps straight.
+        const bulge = Math.abs(sg) * view.k < 5 ? 0 : Math.max(-4, Math.min(4, Math.round(((2 * sg) / c) * 1e4) / 1e4));
+        return setPt(cur, d.loop, d.edge, withBulge(a, bulge));
+      });
     } else {
       d.moved = true;
       const [x, y] = snapPt(...toMm(px, py), { loop: d.loop, pt: d.pt });
       setDraft((cur) => {
-        const moved = setPt(cur, d.loop, d.pt, [x, y, cur[d.loop][d.pt][2]]);
+        const moved = setPt(cur, d.loop, d.pt, movePt(cur[d.loop][d.pt], x, y));
         // Alt drags freely; otherwise constraints and straight edges follow.
         if (e.altKey) return moved;
         return settle(moved, dims, { loop: d.loop, pt: d.pt }, d.start, true) ?? cur;
@@ -383,6 +447,10 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     drag.current = null;
     setDragging(false);
     if (!d) return;
+    if (d.kind === 'bulge') {
+      if (d.moved) commit(draft, keepSatisfied(dims, draft), `bulge:${d.loop}:${d.edge}`);
+      return;
+    }
     if (d.kind === 'pt') {
       if (!d.moved) return;
       // Free (Alt) drags can break constraints: drop the ones that no longer hold.
@@ -396,9 +464,17 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     const { px, py } = eventPx(e);
     const edge = hitEdge(px, py);
     if (edge) {
-      const [x, y] = snapPt(...toMm(...edge.q));
       const lp = [...draft[active]];
-      lp.splice(edge.i + 1, 0, [x, y, 0]);
+      const a = lp[edge.i], b = lp[(edge.i + 1) % lp.length];
+      const sp = splitArc(a, b, bulgeOf(a), toMm(...edge.q));
+      if (sp) {
+        // On an arc: the new point sits on the curve and both halves stay on the same circle.
+        lp[edge.i] = withBulge(a, Math.round(sp.b1 * 1e4) / 1e4);
+        lp.splice(edge.i + 1, 0, withBulge([round2(sp.p[0]), round2(sp.p[1]), 0], Math.round(sp.b2 * 1e4) / 1e4));
+      } else {
+        const [x, y] = snapPt(...toMm(...edge.q));
+        lp.splice(edge.i + 1, 0, [x, y, 0]);
+      }
       const next = draft.map((l, i) => (i === active ? lp : l));
       commit(next, keepSatisfied(dimsAfterInsert(dims, active, edge.i + 1, draft[active].length), next));
       setSel({ loop: active, pt: edge.i + 1 });
@@ -598,7 +674,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     // Placing a hole (or anything on another loop) carries that loop along,
     // with whatever is already tied to it, as one rigid piece.
     const shift = carryShift(d);
-    if (shift) start = draft.map((lp, l) => (shift.group.has(l) ? lp.map(([x, y, r]) => [round2(x + shift.t[0]), round2(y + shift.t[1]), r] as SketchPt) : lp));
+    if (shift) start = draft.map((lp, l) => (shift.group.has(l) ? lp.map((p) => movePt(p, round2(p[0] + shift.t[0]), round2(p[1] + shift.t[1]))) : lp));
     const comp = linkedLoops(next, start, dimLoops(d, start));
     const touched = dimPts(d, start);
     const has = (l: number, p: number) => touched.some((r) => r.loop === l && r.pt === p);
@@ -624,7 +700,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   const setRadius = (l: number, pt: number, r: number) => {
     const p = draft[l]?.[pt];
     if (!p || !Number.isFinite(r)) return;
-    commit(setPt(draft, l, pt, [p[0], p[1], Math.max(0, round2(r))]), dims, `r:${l}:${pt}`);
+    commit(setPt(draft, l, pt, withBulge([p[0], p[1], Math.max(0, round2(r))], bulgeOf(p))), dims, `r:${l}:${pt}`);
   };
 
   /** Open the number box for a constraint, starting from its locked value or what it measures now. */
@@ -640,7 +716,83 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     setInline(null);
     if (!it || !Number.isFinite(v)) return;
     if (it.kind === 'dim') applyDim(withValue(it.dim, v), it.replace);
+    else if (it.kind === 'arcR') setArcRadius(it.loop, it.edge, v);
     else setRadius(it.loop, it.pt, v);
+  };
+
+  /** Give an arc edge radius R, keeping its side and whether it is the long or short way round. */
+  const setArcRadius = (l: number, edge: number, R: number) => {
+    const lp = draft[l];
+    const a = lp?.[edge], b = lp?.[(edge + 1) % lp.length];
+    if (!a || !b) return;
+    const c = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const nb = bulgeForRadius(c, R, bulgeOf(a), Math.abs(bulgeOf(a)) > 1);
+    if (nb === null) {
+      setWarn(`半徑至少要是弦長的一半（${fmtLen(c / 2)} mm）。`);
+      return;
+    }
+    const next = setPt(draft, l, edge, withBulge(a, Math.round(nb * 1e4) / 1e4));
+    commit(next, keepSatisfied(dims, next), `arcR:${l}:${edge}`);
+  };
+
+  /* ---------- Mirroring ---------- */
+
+  /** The edges a constraint names. */
+  const edgesOf = (d: Dim): EdgeRef[] => {
+    switch (d.kind) {
+      case undefined:
+      case 'len':
+      case 'h':
+      case 'v':
+        return [d];
+      case 'par':
+      case 'perp':
+      case 'eq':
+        return [d.a, d.b];
+      case 'symL':
+      case 'dline':
+        return [d.line];
+      case 'tan':
+        return d.line ? [d.line] : [];
+      default:
+        return [];
+    }
+  };
+
+  /**
+   * Mirror the active loop. A half outline whose two ends sit on the mirror
+   * line becomes one whole loop; anything else gets a mirrored copy. Either
+   * way the halves are tied with symmetry constraints, so editing one side
+   * moves the other.
+   */
+  const mirrorActive = (m: Mirror, line?: EdgeRef) => {
+    const lp = draft[active];
+    if (!lp || lp.length < 2) return;
+    const tie = (a: PtRef, b: PtRef): Dim => (line ? { kind: 'symL', a, b, line } : { kind: 'sym', a, b, axis: 'axis' in m ? m.axis : 'y' });
+    const joined = !line ? mirrorJoin(lp, m) : null;
+    if (joined) {
+      const next = draft.map((l, i) => (i === active ? joined.loop : l));
+      // The old closing edge (on the line) is gone; constraints on it go too.
+      const k = lp.length - 1;
+      const kept = dims.filter((d) => !edgesOf(d).some((e) => e.loop === active && e.edge === k));
+      const ties = [...joined.pairs.map(([a, b]) => tie({ loop: active, pt: a }, { loop: active, pt: b })), ...joined.onLine.map((i) => tie({ loop: active, pt: i }, { loop: active, pt: i }))];
+      commit(next, [...keepSatisfied(kept, next), ...ties], 'mirror');
+      setWarn(null);
+      return;
+    }
+    const { loop, source } = mirrorLoop(lp, m);
+    const nl = draft.length;
+    const next = [...draft, loop];
+    const ties = source.map((i, j) => tie({ loop: active, pt: i }, { loop: nl, pt: j }));
+    commit(next, [...dims, ...ties], 'mirror');
+    setActive(nl);
+    setSel(null);
+    refitIfOff(next);
+  };
+  const mirrorLine = (e: EdgeRef): Mirror => {
+    const lp = draft[e.loop];
+    const a = lp[e.edge], b = lp[(e.edge + 1) % lp.length];
+    return { a: [a[0], a[1]], b: [b[0], b[1]] };
   };
 
   /**
@@ -653,6 +805,26 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   const toolClick = (px: number, py: number): boolean => {
     if (!tool) return false;
     const k = tool.kind;
+    if (k === 'arc') {
+      // Toggle an edge between straight and an arc bulging outwards (a quarter circle).
+      const h = hitEdge(px, py, true);
+      if (!h) return false;
+      const lp = draft[h.loop];
+      if (lp.length < 3) return true;
+      const a = lp[h.i];
+      const out = loopArea(lp) >= 0 ? -1 : 1;
+      const next = setPt(draft, h.loop, h.i, withBulge(a, bulgeOf(a) ? 0 : out * 0.4142));
+      setActive(h.loop);
+      commit(next, keepSatisfied(dims, next), `bulge:${h.loop}:${h.i}`);
+      return true;
+    }
+    if (k === 'mirror') {
+      const h = hitEdge(px, py, true);
+      if (!h) return false;
+      mirrorActive(mirrorLine({ loop: h.loop, edge: h.i }), { loop: h.loop, edge: h.i });
+      setTool(null);
+      return true;
+    }
     if (EDGE_TOOLS.includes(k)) {
       const h = hitEdge(px, py, true);
       if (!h) return false;
@@ -887,10 +1059,12 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   const picked = (l: number, pt: number) => [tool?.first, tool?.second].some((r) => !!r && 'pt' in r && r.loop === l && r.pt === pt);
   const toolHint = (() => {
     if (!tool) return '';
-    const t = TOOLS.find((x) => x.kind === tool.kind)!;
+    const t = TOOLS.find((x) => x.kind === tool.kind) ?? { label: '' };
     if (tool.kind === 'h' || tool.kind === 'v') return `${t.label}：點一條邊`;
     if (tool.kind === 'par' || tool.kind === 'perp' || tool.kind === 'eq') return `${t.label}：點${tool.first ? '第二' : '第一'}條邊`;
     if (tool.kind === 'angle') return '角度：點一個角';
+    if (tool.kind === 'arc') return '圓弧：點一條邊把它變成圓弧（再點一次變回直線）；拖曳弧中間的方塊調整彎度';
+    if (tool.kind === 'mirror') return `鏡射：點一條邊，輪廓 ${active + 1} 會對它鏡射`;
     if (tool.kind === 'symL') return `對邊對稱：${!tool.first ? '點一條邊當鏡射線' : !tool.second ? '點第一個點或輪廓中心' : '點第二個點（同一個點＝放到線上）'}`;
     if (tool.kind === 'dline') return `點到邊：${tool.first ? '點一條邊' : '點一個點、輪廓中心（＋）或原點'}`;
     if (tool.kind === 'tan') return `相切：${tool.first ? '點一條邊或另一個圓' : '點一個圓（點圓周或圓心）'}`;
@@ -898,20 +1072,22 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     return `${t.label}：點${tool.first ? '第二' : '第一'}個點、輪廓中心（＋）或原點`;
   })();
 
-  const addLoop = (l: Loop) => {
+  const addLoop = (l: Loop, round = false) => {
     const [cx, cy] = [round2(Math.round(view.cx / grid) * grid), round2(Math.round(view.cy / grid) * grid)];
-    let moved = l.map(([x, y, r]) => [round2(x + cx), round2(y + cy), r] as SketchPt);
+    let moved = l.map((p) => movePt(p, round2(p[0] + cx), round2(p[1] + cy)));
     // Don't stack it on another loop's centre (two holes in one spot can't be told apart).
     const w = Math.max(...l.map((p) => p[0])) - Math.min(...l.map((p) => p[0]));
     for (let k = 0; k < 20; k++) {
       const [mx, my] = refAt([moved], { loop: 0, pt: CENTER });
       if (!draft.some((lp, i) => lp.length >= 3 && Math.hypot(...(refAt(draft, { loop: i, pt: CENTER }).map((v, j) => v - [mx, my][j]) as [number, number])) < 0.5)) break;
       const step = round2(Math.ceil((w + 2) / grid) * grid);
-      moved = moved.map(([x, y, r]) => [round2(x + step), y, r] as SketchPt);
+      moved = moved.map((p) => movePt(p, round2(p[0] + step), p[1]));
     }
     const next = [...draft, moved];
-    commit(next, dims);
-    setActive(next.length - 1);
+    const nl = next.length - 1;
+    // A circle keeps width = height, so dragging it can't squash it into a slot.
+    commit(next, round ? [...dims, { kind: 'eq', a: { loop: nl, edge: 0 }, b: { loop: nl, edge: 1 } }] : dims);
+    setActive(nl);
     setSel(null);
   };
 
@@ -971,7 +1147,28 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
           })()}
           {draft.map((lp, li) => (
             <g key={li} className={li === active ? 'sk-loop active' : 'sk-loop'}>
-              {lp.length >= 2 && <path d={path(lp.map(([x, y]) => [x, y]))} className="sk-poly" />}
+              {lp.length >= 2 && <path d={path(lp.flatMap((p, i) => [[p[0], p[1]] as [number, number], ...arcPoints(p, lp[(i + 1) % lp.length], i < edgeCount(lp.length) ? bulgeOf(p) : 0, 48)]))} className="sk-poly" />}
+              {/* Arc edges: a handle at the middle to bend them, and the radius. */}
+              {li === active &&
+                lp.map((p, i) => {
+                  const k = i < edgeCount(lp.length) ? arcInfo(p, lp[(i + 1) % lp.length], bulgeOf(p)) : null;
+                  if (!k) return null;
+                  const [hx, hy] = toPx(...k.apex);
+                  // Radius label just outside the arc's middle.
+                  const [mx, my] = toPx((p[0] + lp[(i + 1) % lp.length][0]) / 2, (p[1] + lp[(i + 1) % lp.length][1]) / 2);
+                  const dl = Math.hypot(hx - mx, hy - my) || 1;
+                  const lx = hx + ((hx - mx) / dl) * 16, ly = hy + ((hy - my) / dl) * 16 + 4;
+                  return (
+                    <g key={`arc${i}`}>
+                      <rect x={hx - 4.5} y={hy - 4.5} width={9} height={9} className="sk-apex" transform={`rotate(45 ${hx} ${hy})`} />
+                      {!tool && (
+                        <text x={lx} y={ly} className="sk-r" onPointerDown={stop} onClick={() => setInline({ kind: 'arcR', loop: li, edge: i, x: lx, y: ly })}>
+                          R{fmtLen(k.R)}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
               {lp.length >= 2 &&
                 lp.map((p, i) => {
                   if (i >= edgeCount(lp.length)) return null;
@@ -1016,7 +1213,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
                 const isPicked = picked(li, i);
                 return (
                   <g key={i}>
-                    <circle cx={x} cy={y} r={on ? 6 : 4.5} className={on ? 'sk-pt on' : isPicked ? 'sk-pt picked' : 'sk-pt'} />
+                    <circle cx={x} cy={y} r={on ? 6 : 4.5} className={['sk-pt', on ? 'on' : isPicked ? 'picked' : '', dof.free[li]?.[i] === false ? 'fixed' : ''].join(' ')} />
                     {li === active && !tool && (p[2] > 0 || on) && (
                       <text x={rx} y={ry} className="sk-r" onPointerDown={stop} onClick={() => setInline({ kind: 'r', loop: li, pt: i, x: rx, y: ry })}>
                         {p[2] > 0 ? `R${p[2]}` : 'R…'}
@@ -1159,11 +1356,17 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
             className="sk-inline"
             style={{ left: inline.x - 36, top: inline.y - 16 }}
             type="number"
-            step={inline.kind === 'r' ? 0.5 : inline.dim.kind === 'angle' ? 1 : grid}
+            step={inline.kind === 'r' ? 0.5 : inline.kind === 'arcR' ? grid : inline.dim.kind === 'angle' ? 1 : grid}
             min={inline.kind === 'dim' && (inline.dim.kind === 'dx' || inline.dim.kind === 'dy') ? undefined : 0}
             autoFocus
-            aria-label={inline.kind === 'r' ? '圓角半徑（mm）' : inline.dim.kind === 'angle' ? '角度（°）' : inline.dim.kind === 'dx' || inline.dim.kind === 'dy' || inline.dim.kind === 'dist' ? '距離（mm）' : '邊長（mm）'}
-            defaultValue={inline.kind === 'dim' ? fmtLen(shownValue(inline.dim) ?? 0) : String(draft[inline.loop]?.[inline.pt]?.[2] ?? 0)}
+            aria-label={inline.kind === 'r' ? '圓角半徑（mm）' : inline.kind === 'arcR' ? '圓弧半徑（mm）' : inline.dim.kind === 'angle' ? '角度（°）' : inline.dim.kind === 'dx' || inline.dim.kind === 'dy' || inline.dim.kind === 'dist' ? '距離（mm）' : '邊長（mm）'}
+            defaultValue={
+              inline.kind === 'dim'
+                ? fmtLen(shownValue(inline.dim) ?? 0)
+                : inline.kind === 'arcR'
+                  ? fmtLen(arcInfo(draft[inline.loop][inline.edge], draft[inline.loop][(inline.edge + 1) % draft[inline.loop].length], bulgeOf(draft[inline.loop][inline.edge]))?.R ?? 0)
+                  : String(draft[inline.loop]?.[inline.pt]?.[2] ?? 0)
+            }
             onFocus={(e) => e.target.select()}
             onKeyDown={(e) => {
               if (e.key === 'Enter') applyInline(e.currentTarget.value);
@@ -1173,7 +1376,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
           />
         )}
         <p className="sketch-hint">
-          點空白處加點（接在選取的點後面）・拖曳點移動（按住 Alt 不受限制）・點線段插點・點邊長數字輸入尺寸並鎖定・選取點後點 ∠ 鎖角度・Delete 刪點・拖曳空白處平移・滾輪縮放
+          點空白處加點（接在選取的點後面）・拖曳點移動（按住 Alt 不受限制）・點線段插點・點邊長數字輸入尺寸並鎖定・選取點後點 ∠ 鎖角度・拖曳圓弧中間的方塊改彎度・Delete 刪點・拖曳空白處平移・滾輪縮放
           {refs.length > 0 && '・虛線是這個平面上已有的形狀，可以吸附'}
         </p>
       </div>
@@ -1201,13 +1404,44 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
           </ol>
           <div className="sketch-presets">
             <button type="button" className="secondary" onClick={() => addLoop(rectLoop(30, 20))}>矩形</button>
-            <button type="button" className="secondary" onClick={() => addLoop(circleLoop(20))}>圓</button>
+            <button type="button" className="secondary" onClick={() => addLoop(circleLoop(20), true)}>圓</button>
             <button type="button" className="secondary" onClick={() => addLoop(polygonLoop(6, 24))}>六角形</button>
             <button type="button" className="secondary" onClick={() => addLoop(starLoop(5, 30))}>星形</button>
             <button type="button" className="secondary" onClick={() => addLoop(lLoop(30, 20, 6))}>L 形</button>
             <button type="button" className="secondary" onClick={() => { commit([...draft, []], dims); setActive(draft.length); setSel(null); }}>空白</button>
           </div>
         </div>
+
+        <fieldset className="param-group">
+          <legend>輪廓 {active + 1}：圓弧與鏡射</legend>
+          <div className="sketch-tools">
+            <button
+              type="button"
+              className={tool?.kind === 'arc' ? 'on' : 'secondary'}
+              aria-pressed={tool?.kind === 'arc'}
+              title="點一條邊把它變成圓弧，拖曳弧中間的方塊改彎度（三點圓弧）"
+              onClick={() => { setTool(tool?.kind === 'arc' ? null : { kind: 'arc' }); setSel(null); }}
+            >
+              圓弧
+            </button>
+            <button type="button" className="secondary" disabled={!draft[active]?.length} title="對 Y 軸（左右）鏡射；兩端都在 Y 軸上的半邊輪廓會補成完整的一個" onClick={() => mirrorActive({ axis: 'y' })}>
+              鏡射 ⇆
+            </button>
+            <button type="button" className="secondary" disabled={!draft[active]?.length} title="對 X 軸（上下）鏡射；兩端都在 X 軸上的半邊輪廓會補成完整的一個" onClick={() => mirrorActive({ axis: 'x' })}>
+              鏡射 ⇅
+            </button>
+            <button
+              type="button"
+              className={tool?.kind === 'mirror' ? 'on' : 'secondary'}
+              aria-pressed={tool?.kind === 'mirror'}
+              disabled={!draft[active]?.length}
+              title="對一條邊鏡射出一份"
+              onClick={() => { setTool(tool?.kind === 'mirror' ? null : { kind: 'mirror' }); setSel(null); }}
+            >
+              對邊鏡射
+            </button>
+          </div>
+        </fieldset>
 
         <fieldset className="param-group">
           <legend>加限制條件</legend>
@@ -1232,6 +1466,11 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
 
         <fieldset className="param-group">
           <legend>尺寸與限制（{activeDims.length}）</legend>
+          <p className={dof.dof === 0 ? 'sketch-dof done' : 'sketch-dof'} role="status">
+            {dof.dof === 0
+              ? '✓ 完全定義：每個點都固定了'
+              : `還有 ${dof.dof} 個自由度：綠點已固定，藍點還能動${dims.length ? '' : '（加尺寸或限制，並用距離／對稱跟原點綁住）'}`}
+          </p>
           {activeDims.length ? (
             <ul className="sketch-dims">
               {activeDims.map(({ d, i }) => {

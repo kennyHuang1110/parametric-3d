@@ -163,7 +163,12 @@ function cleanShape(s: Shape): Shape {
     .map((l) =>
       l
         .filter((p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))
-        .map((p) => [p[0], p[1], Number.isFinite(p[2]) && p[2] > 0 ? p[2] : 0] as Loop[number]),
+        .map((p) => {
+          const r = Number.isFinite(p[2]) && p[2] > 0 ? p[2] : 0;
+          // Arc edges: a bulge, kept within ±4 (an arc of about 300°).
+          const b = Number.isFinite(p[3]) && p[3] !== 0 ? Math.max(-4, Math.min(4, p[3])) : 0;
+          return (b ? [p[0], p[1], r, b] : [p[0], p[1], r]) as Loop[number];
+        }),
     )
     .filter((l) => l.length > 0);
   const ok = loops.length > 0;

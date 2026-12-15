@@ -1,17 +1,82 @@
 /*
  * Sketches: closed outlines drawn on the body's XY plane. Each point carries a
- * corner radius, so arcs come from rounding corners (a square whose corners
- * are rounded by half its side is a circle). Loops combine even-odd: a loop
- * inside another becomes a hole.
+ * corner radius (a square whose corners are rounded by half its side is a
+ * circle) and optionally a bulge that turns the edge to the next point into a
+ * circular arc. Loops combine even-odd: a loop inside another becomes a hole.
  */
 import type { CrossSection, ManifoldToplevel } from 'manifold-3d';
 
-/** x, y in mm, and the corner radius at this point. */
-export type SketchPt = [number, number, number];
+/**
+ * x, y in mm, the corner radius at this point, and the bulge of the edge from
+ * here to the next point: 0 / missing = straight; otherwise an arc whose
+ * middle sits bulge × half the chord to the left of the chord (so the arc's
+ * angle is 4·atan|bulge|; ±1 is a half circle).
+ */
+export type SketchPt = [number, number, number, number?];
+export const bulgeOf = (p: SketchPt | undefined) => (p && Number.isFinite(p[3]) ? (p[3] as number) : 0);
+/** The same point moved to x, y (radius and bulge kept). */
+export const movePt = (p: SketchPt, x: number, y: number): SketchPt => (bulgeOf(p) ? [x, y, p[2], p[3]] : [x, y, p[2]]);
 export type Loop = SketchPt[];
 type P2 = [number, number];
 
-/** Polygon of a loop with its corners rounded (arc segments every ~6°). */
+/** Geometry of an arc edge a→b with the given bulge; null if straight. */
+export function arcInfo(a: SketchPt | P2, b: SketchPt | P2, bulge: number) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], c = Math.hypot(dx, dy);
+  if (c < 1e-9 || !(Math.abs(bulge) > 1e-9)) return null;
+  const nx = -dy / c, ny = dx / c; // left of the chord
+  const s = (bulge * c) / 2; // sagitta, signed
+  const apex: P2 = [(a[0] + b[0]) / 2 + nx * s, (a[1] + b[1]) / 2 + ny * s];
+  const theta = 4 * Math.atan(Math.abs(bulge));
+  const R = c / 2 / Math.sin(theta / 2);
+  const sg = Math.sign(bulge);
+  const cx = apex[0] - sg * nx * R, cy = apex[1] - sg * ny * R;
+  // Sweep from a to b through the apex: to the left of the chord means clockwise about the centre.
+  const sweep = -sg * theta;
+  return { apex, R, theta, cx, cy, sweep, a0: Math.atan2(a[1] - cy, a[0] - cx), c, nx, ny };
+}
+
+/** Points strictly between a and b along an arc edge (none if straight). */
+export function arcPoints(a: SketchPt | P2, b: SketchPt | P2, bulge: number, segPerTurn = 64): P2[] {
+  const k = arcInfo(a, b, bulge);
+  if (!k) return [];
+  const steps = Math.max(2, Math.ceil((k.theta / (2 * Math.PI)) * segPerTurn));
+  const out: P2[] = [];
+  for (let i = 1; i < steps; i++) {
+    const ang = k.a0 + (k.sweep * i) / steps;
+    out.push([k.cx + k.R * Math.cos(ang), k.cy + k.R * Math.sin(ang)]);
+  }
+  return out;
+}
+
+/** Bulge whose arc over chord c has radius R (the short way when `major` is false). null if R < c / 2. */
+export function bulgeForRadius(c: number, R: number, sign: number, major = false): number | null {
+  if (!(R > 0) || c > 2 * R + 1e-9) return null;
+  let theta = 2 * Math.asin(Math.min(1, c / (2 * R)));
+  if (major) theta = 2 * Math.PI - theta;
+  return (sign >= 0 ? 1 : -1) * Math.tan(theta / 4);
+}
+
+/** Bulges of the two halves when a point is put on an arc edge at (nearest to) q. */
+export function splitArc(a: SketchPt, b: SketchPt, bulge: number, q: P2): { p: P2; b1: number; b2: number } | null {
+  const k = arcInfo(a, b, bulge);
+  if (!k) return null;
+  // Angle of q along the sweep, clamped inside the arc.
+  const TWO = 2 * Math.PI;
+  let t = (Math.atan2(q[1] - k.cy, q[0] - k.cx) - k.a0) * Math.sign(k.sweep); // along the sweep
+  t = ((t % TWO) + TWO) % TWO;
+  // Past the end: whichever end is nearer round the circle.
+  if (t > k.theta) t = t > (k.theta + TWO) / 2 ? 0 : k.theta;
+  const f = Math.max(0.02, Math.min(0.98, t / k.theta));
+  const ang = k.a0 + k.sweep * f;
+  const sg = Math.sign(bulge);
+  return {
+    p: [k.cx + k.R * Math.cos(ang), k.cy + k.R * Math.sin(ang)],
+    b1: sg * Math.tan((k.theta * f) / 4),
+    b2: sg * Math.tan((k.theta * (1 - f)) / 4),
+  };
+}
+
+/** Polygon of a loop with its corners rounded and arc edges traced (segments every ~6°). */
 export function roundLoop(loop: Loop, segPerTurn = 64): P2[] {
   const n = loop.length;
   if (n < 3) return loop.map(([x, y]) => [x, y]);
@@ -21,8 +86,12 @@ export function roundLoop(loop: Loop, segPerTurn = 64): P2[] {
     const a = loop[(i + n - 1) % n], b = loop[(i + 1) % n];
     const ux = a[0] - px, uy = a[1] - py, vx = b[0] - px, vy = b[1] - py;
     const la = Math.hypot(ux, uy), lb = Math.hypot(vx, vy);
-    if (!(r > 0) || la < 1e-9 || lb < 1e-9) {
+    // Trace this point's outgoing arc edge after its corner.
+    const arc = () => out.push(...arcPoints(loop[i], b, bulgeOf(loop[i]), segPerTurn));
+    // Corners next to an arc edge stay sharp (the arc decides the shape there).
+    if (!(r > 0) || la < 1e-9 || lb < 1e-9 || bulgeOf(a) || bulgeOf(loop[i])) {
       out.push([px, py]);
+      arc();
       continue;
     }
     const cos = (ux * vx + uy * vy) / (la * lb);
@@ -125,7 +194,7 @@ export function starLoop(n: number, d: number, inner = 0.45): Loop {
   });
 }
 
-/** Signed area (positive = counter-clockwise) of the raw points. */
+/** Signed area (positive = counter-clockwise) of the raw points (arc edges counted as chords). */
 export function loopArea(loop: Loop) {
   let s = 0;
   for (let i = 0; i < loop.length; i++) {
@@ -314,6 +383,9 @@ export function dimKey(d: Dim): string {
     case 'perp':
     case 'eq':
       return `${d.kind === 'eq' ? 'eq' : 'dir'}:${[e(d.a), e(d.b)].sort().join('|')}`;
+    case 'sym':
+      // Left–right and top–bottom on the same pair can both hold (that pins it to the origin).
+      return `sym${d.axis}:${[p(d.a), p(d.b)].sort().join('|')}`;
     case 'symL':
       return `symL:${[p(d.a), p(d.b)].sort().join('|')}`;
     case 'dline':
@@ -580,7 +652,7 @@ export type Pin = PtRef & { w?: number };
  * the largest remaining error in mm (above CONFLICT means constraints fight).
  */
 export function solveSketch(loops: Loop[], dims: Dim[], pinned: Pin[], axis: AxisEdge[]) {
-  const P = loops.map((lp) => lp.map((p) => [p[0], p[1], p[2]] as SketchPt));
+  const P = loops.map((lp) => lp.map((p) => [...p] as SketchPt));
   const W = loops.map((lp) => lp.map(() => 1));
   for (const p of pinned) if (W[p.loop]?.[p.pt] !== undefined) W[p.loop][p.pt] = p.w ?? 0;
   const orient = loops.map(orientOf);
@@ -633,7 +705,7 @@ export function solveSketch(loops: Loop[], dims: Dim[], pinned: Pin[], axis: Axi
     }
   }
   const r = (v: number) => Math.round(v * 1e4) / 1e4;
-  return { loops: P.map((lp) => lp.map(([x, y, rr]) => [r(x), r(y), rr] as SketchPt)), err };
+  return { loops: P.map((lp) => lp.map((p) => movePt(p, r(p[0]), r(p[1])))), err };
 }
 
 /** Loops linked to `start` through constraints (a hole dimensioned from the outline moves with it). */
@@ -745,4 +817,127 @@ export const keepSatisfied = (dims: Dim[], loops: Loop[]) =>
 export function cleanDims(raw: unknown, loops: Loop[]): Dim[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((d): d is Dim => !!d && typeof d === 'object' && dimValid(d as Dim, loops));
+}
+
+/* ---------- Mirroring ---------- */
+
+/** A mirror line: the Y axis (left–right), the X axis (top–bottom), or the line through a and b. */
+export type Mirror = { axis: 'x' | 'y' } | { a: [number, number]; b: [number, number] };
+
+export function mirrorPt(p: [number, number], m: Mirror): [number, number] {
+  if ('axis' in m) return m.axis === 'y' ? [-p[0], p[1]] : [p[0], -p[1]];
+  const dx = m.b[0] - m.a[0], dy = m.b[1] - m.a[1], l2 = dx * dx + dy * dy || 1;
+  const t = ((p[0] - m.a[0]) * dx + (p[1] - m.a[1]) * dy) / l2;
+  const fx = m.a[0] + dx * t, fy = m.a[1] + dy * t;
+  return [2 * fx - p[0], 2 * fy - p[1]];
+}
+const onMirror = (p: SketchPt, m: Mirror) => {
+  const q = mirrorPt([p[0], p[1]], m);
+  return Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.02;
+};
+
+/**
+ * Mirror image of a loop, as a new loop going the same way round (so it
+ * stays a solid, not a hole of itself). `source[j]` is the original point
+ * that new point j mirrors.
+ */
+export function mirrorLoop(lp: Loop, m: Mirror, round = (v: number) => Math.round(v * 1e4) / 1e4): { loop: Loop; source: number[] } {
+  const n = lp.length;
+  const source = lp.map((_, j) => n - 1 - j);
+  const loop = source.map((i, j) => {
+    const [x, y] = mirrorPt([lp[i][0], lp[i][1]], m);
+    // Mirroring flips an arc's side and reversing flips it back: edge j takes the bulge of original edge n − 2 − j.
+    const b = bulgeOf(lp[(n - 2 - j + n) % n]);
+    return (b ? [round(x), round(y), lp[i][2], b] : [round(x), round(y), lp[i][2]]) as SketchPt;
+  });
+  return { loop, source };
+}
+
+/**
+ * A half outline whose first and last points sit on the mirror line,
+ * completed into one whole loop: the points, then the mirror images of the
+ * inner ones on the way back. `pairs` are [original, mirrored] indices in
+ * the new loop; `onLine` are the indices sitting on the line. null when the
+ * ends aren't on the line.
+ */
+export function mirrorJoin(lp: Loop, m: Mirror, round = (v: number) => Math.round(v * 1e4) / 1e4) {
+  const k = lp.length - 1;
+  if (k < 2 || !onMirror(lp[0], m) || !onMirror(lp[k], m)) return null;
+  const loop: Loop = lp.map((p, i) => (i === k ? movePt([p[0], p[1], p[2], bulgeOf(lp[k - 1])], p[0], p[1]) : p));
+  const pairs: [number, number][] = [];
+  for (let j = k - 1; j >= 1; j--) {
+    const [x, y] = mirrorPt([lp[j][0], lp[j][1]], m);
+    const b = bulgeOf(lp[j - 1]);
+    pairs.push([j, loop.length]);
+    loop.push((b ? [round(x), round(y), lp[j][2], b] : [round(x), round(y), lp[j][2]]) as SketchPt);
+  }
+  // Snap the two ends exactly onto the line.
+  for (const i of [0, k]) {
+    const [x, y] = mirrorPt([lp[i][0], lp[i][1]], m);
+    loop[i] = movePt(loop[i], round((lp[i][0] + x) / 2), round((lp[i][1] + y) / 2));
+  }
+  return { loop, pairs, onLine: [0, k] };
+}
+
+/* ---------- How well is the sketch pinned down? ---------- */
+
+/**
+ * Degrees of freedom left: the constraints (and the straight edges a drag
+ * keeps straight) linearised at the current shape, row-reduced. A point is
+ * fixed when no remaining free motion moves it. Corner radii and arc bulges
+ * are set directly, not solved, so they don't count.
+ */
+export function freedom(loops: Loop[], dims: Dim[], axis: AxisEdge[]): { dof: number; free: boolean[][] } {
+  const idx: number[][] = [];
+  let nv = 0;
+  loops.forEach((lp, l) => (idx[l] = lp.map(() => ((nv += 2), nv - 2))));
+  const orient = loops.map(orientOf);
+  const all: Dim[] = [
+    ...dims.filter((d) => dimValid(d, loops)),
+    ...axis.filter((e) => loops[e.loop]?.[e.a] && e.b === (e.a + 1) % loops[e.loop].length).map((e) => ({ kind: e.axis, loop: e.loop, edge: e.a }) as Dim),
+  ];
+  const rows: number[][] = [];
+  for (const d of all)
+    for (const t of terms(d, loops, orient)) {
+      const row = new Array(nv).fill(0);
+      t.refs.forEach((r, i) => {
+        if (r.loop < 0) return;
+        const pts = r.pt === CENTER ? loops[r.loop].map((_, j) => j) : [r.pt];
+        for (const j of pts) {
+          row[idx[r.loop][j]] += t.g[i][0] / pts.length;
+          row[idx[r.loop][j] + 1] += t.g[i][1] / pts.length;
+        }
+      });
+      if (row.some((v) => Math.abs(v) > 1e-12)) rows.push(row);
+    }
+  // Reduced row echelon form.
+  const pivots: number[] = [];
+  let r = 0;
+  for (let c = 0; c < nv && r < rows.length; c++) {
+    let best = r;
+    for (let i = r + 1; i < rows.length; i++) if (Math.abs(rows[i][c]) > Math.abs(rows[best][c])) best = i;
+    if (Math.abs(rows[best][c]) < 1e-9) continue;
+    [rows[r], rows[best]] = [rows[best], rows[r]];
+    const pv = rows[r][c];
+    for (let j = c; j < nv; j++) rows[r][j] /= pv;
+    for (let i = 0; i < rows.length; i++) {
+      if (i === r || Math.abs(rows[i][c]) < 1e-15) continue;
+      const fct = rows[i][c];
+      for (let j = c; j < nv; j++) rows[i][j] -= fct * rows[r][j];
+    }
+    pivots.push(c);
+    r++;
+  }
+  // Null space: one motion per free column; a point moves if any motion touches it.
+  const isPivot = new Array(nv).fill(-1);
+  pivots.forEach((c, i) => (isPivot[c] = i));
+  const moves = new Array(nv).fill(false);
+  for (let f = 0; f < nv; f++) {
+    if (isPivot[f] >= 0) continue;
+    moves[f] = true;
+    pivots.forEach((c, i) => {
+      if (Math.abs(rows[i][f]) > 1e-7) moves[c] = true;
+    });
+  }
+  return { dof: nv - pivots.length, free: loops.map((lp, l) => lp.map((_, j) => moves[idx[l][j]] || moves[idx[l][j] + 1])) };
 }
