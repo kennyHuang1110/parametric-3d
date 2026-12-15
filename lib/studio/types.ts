@@ -11,6 +11,7 @@ import { normalizeValues, type Values } from '../template';
 import { SHAPE_SCHEMAS } from './schemas';
 import { cleanDims, rectLoop, type Dim, type Loop } from './sketch';
 import { ROLE_LABELS, type ImageShape, type RegionPick } from './image-body';
+import { cleanColors, type ColorPlan } from './colors';
 
 export type Vec3 = [number, number, number];
 export type Op = 'add' | 'cut' | 'intersect';
@@ -85,6 +86,8 @@ export interface Project {
   bodies: Body[];
   /** Named values (each may be a formula of the others) that fields can use. */
   vars?: VarDef[];
+  /** Colour by part (default) or by height. */
+  colors?: ColorPlan;
 }
 
 export const SHAPE_LABELS: Record<ShapeKind, string> = {
@@ -192,7 +195,8 @@ export function normalizeProject(x: unknown): Project | null {
         .slice(0, 200)
         .map((v) => ({ name: v.name.slice(0, 40), expr: v.expr.slice(0, 200) }))
     : [];
-  return { version: 1, bodies, vars };
+  const colors = cleanColors((x as Project).colors);
+  return colors ? { version: 1, bodies, vars, colors } : { version: 1, bodies, vars };
 }
 
 /** Own keys only ("toString" is in every object). */

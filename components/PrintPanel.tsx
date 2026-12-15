@@ -54,8 +54,9 @@ export default function PrintPanel({
   const issues = analysis?.issues ?? [];
   const narrow = issues.filter((i) => i.kind === 'narrow');
   const rings = issues.filter((i) => i.kind === 'ring');
+  const overlaps = issues.filter((i) => i.kind === 'overlap');
   // The list: what most needs fixing first.
-  const listed = [...rings, ...issues.filter((i) => i.kind === 'thin'), ...narrow, ...issues.filter((i) => i.kind === 'overhang')];
+  const listed = [...overlaps, ...rings, ...issues.filter((i) => i.kind === 'thin'), ...narrow, ...issues.filter((i) => i.kind === 'overhang')];
 
   return (
     <section className="print" aria-label="列印檢查與估算">
@@ -83,6 +84,13 @@ export default function PrintPanel({
             <Check ok={!narrow.length} color={MARK_COLORS.thin}>
               {narrow.length ? `${narrow.length} 處線條細於 ${settings.minWall} mm（細字、窄線條）` : `沒有細於 ${settings.minWall} mm 的線條`}
             </Check>
+            {parts.length > 1 && (
+              <Check ok={!overlaps.length} color={MARK_COLORS.overhang}>
+                {overlaps.length
+                  ? `${overlaps.length} 對部件互相重疊：重疊的地方切片軟體不知道用哪個顏色`
+                  : '部件互不重疊，可以依部件分色'}
+              </Check>
+            )}
             {rings.length > 0 && (
               <Check ok={false} color={MARK_COLORS.thin}>
                 {rings.length} 個孔離邊緣不到 {settings.minRing} mm，最薄 {Math.min(...rings.map((r) => r.size ?? 0)).toFixed(2)} mm
@@ -99,7 +107,7 @@ export default function PrintPanel({
             <li key={k}>
               <button type="button" className="link" disabled={!onFocus} onClick={() => onFocus?.(it)} data-kind={it.kind}>
                 <span className="issue-part">{parts[it.part]?.name ?? '?'}</span>
-                {issueText(it)}
+                {issueText(it, parts)}
               </button>
             </li>
           ))}
@@ -154,7 +162,7 @@ export default function PrintPanel({
   );
 }
 
-function issueText(it: Issue) {
+function issueText(it: Issue, parts: MeshPart[]) {
   const z = `Z ${it.center[2].toFixed(1)}`;
   switch (it.kind) {
     case 'ring':
@@ -167,6 +175,8 @@ function issueText(it: Issue) {
       return `懸空 ${area(it.area)}（${z}）`;
     case 'bridge':
       return `架橋 ${area(it.area)}（${z}）`;
+    case 'overlap':
+      return `和「${parts[it.other ?? 0]?.name ?? "?"}」重疊 ${(it.size ?? 0).toFixed(1)} mm³`;
   }
 }
 

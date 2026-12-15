@@ -12,6 +12,7 @@ import type { GizmoMode } from '@/lib/studio/store';
 import { measureText, type Section } from '@/lib/studio/section';
 import { Bed } from '../Viewer';
 import FocusMarker, { type Focus } from '../FocusMarker';
+import type { Band } from '@/lib/studio/colors';
 
 interface Props {
   parts: ScenePart[];
@@ -40,6 +41,10 @@ interface Props {
   onMeasurePt: (p: Vec3) => void;
   /** A print problem to go to and outline. */
   focus?: Focus | null;
+  /** Colour by height: bands to paint the model with. */
+  bands?: Band[] | null;
+  /** Layer number where each band starts (same order), for the change lines' labels. */
+  bandLayers?: number[];
 }
 
 
@@ -86,7 +91,7 @@ export default function StudioViewer(props: Props) {
   );
 }
 
-function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo, picking, onPickFace, section, measuring, measurePts, onMeasurePt, focus }: Props & { gizmo: React.RefObject<number> }) {
+function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo, picking, onPickFace, section, measuring, measurePts, onMeasurePt, focus, bands, bandLayers }: Props & { gizmo: React.RefObject<number> }) {
   const body = bodies.find((b) => b.id === selected) ?? null;
   const plane = useMemo(() => sectionPlane(section), [section]);
   const clip = useMemo(() => (plane ? [plane] : []), [plane]);
@@ -177,7 +182,7 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
       <directionalLight position={[-300, 200, 150]} intensity={0.5} />
 
       {parts.map((p, i) => (
-        <PartMesh key={`${p.bodyId}-${i}`} part={p} selected={p.bodyId === selected} onClick={click(p.bodyId)} clip={clip} />
+        <PartMesh key={`${p.bodyId}-${i}`} part={p} selected={p.bodyId === selected} onClick={click(p.bodyId)} clip={clip} bands={bands ?? null} />
       ))}
       {marks?.length === parts.length &&
         parts.map((p, i) => (
@@ -194,6 +199,7 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
       {plane && <SectionFrame parts={parts} section={section} />}
       {measurePts.length > 0 && <Measure pts={measurePts} />}
       {focus && <FocusMarker focus={focus} />}
+      {bands && <ChangeLines parts={parts} bands={bands} layers={bandLayers ?? []} />}
 
       {body && shape && !picking && !measuring && (
         <>
@@ -245,13 +251,29 @@ function useGeometry(m: { positions: Float32Array; indices: Uint32Array }, creas
   return geometry;
 }
 
-function PartMesh({ part, selected, onClick, clip }: { part: ScenePart; selected: boolean; onClick: (e: ThreeEvent<MouseEvent>) => void; clip: THREE.Plane[] }) {
+function PartMesh({ part, selected, onClick, clip, bands }: { part: ScenePart; selected: boolean; onClick: (e: ThreeEvent<MouseEvent>) => void; clip: THREE.Plane[]; bands: Band[] | null }) {
   const geometry = useGeometry(part);
+  // Colour by height: the part drawn once per band, clipped to it.
+  const layers = useMemo(
+    () =>
+      (bands ?? [{ z0: -Infinity, z1: Infinity, color: part.color }]).map((b) => ({
+        color: b.color,
+        planes: [
+          ...clip,
+          // A face lying exactly on a change height is the top of the lower band's last layer.
+          ...(Number.isFinite(b.z0) ? [new THREE.Plane(new THREE.Vector3(0, 0, 1), -(b.z0 + 0.002))] : []),
+          ...(Number.isFinite(b.z1) ? [new THREE.Plane(new THREE.Vector3(0, 0, -1), b.z1 + 0.002)] : []),
+        ],
+      })),
+    [bands, clip, part.color],
+  );
   return (
     <>
-      <mesh geometry={geometry} onClick={onClick} userData={{ kind: 'part' }}>
-        <meshStandardMaterial color={part.color} roughness={0.55} metalness={0.05} emissive={selected ? '#3d5a8a' : '#000000'} clippingPlanes={clip} />
-      </mesh>
+      {layers.map((l, i) => (
+        <mesh key={i} geometry={geometry} onClick={onClick} userData={{ kind: 'part' }}>
+          <meshStandardMaterial color={l.color} roughness={0.55} metalness={0.05} emissive={selected ? '#3d5a8a' : '#000000'} clippingPlanes={l.planes} />
+        </mesh>
+      ))}
       {/* Cut open, the inside faces show through the cut: drawn flat in the cap colour they read as the cut face. */}
       {clip.length > 0 && (
         <mesh geometry={geometry} onClick={onClick} userData={{ kind: 'cap' }}>
@@ -290,6 +312,44 @@ function SectionFrame({ parts, section }: { parts: ScenePart[]; section: Section
     <lineSegments geometry={geometry} renderOrder={5}>
       <lineBasicMaterial color={CAP} transparent opacity={0.7} />
     </lineSegments>
+  );
+}
+
+/** A ring around the model at each colour change, labelled with its layer. */
+function ChangeLines({ parts, bands, layers }: { parts: ScenePart[]; bands: Band[]; layers: number[] }) {
+  const box = useMemo(() => {
+    const b = new THREE.Box3();
+    for (const p of parts) for (let i = 0; i < p.positions.length; i += 3) b.expandByPoint(new THREE.Vector3(p.positions[i], p.positions[i + 1], p.positions[i + 2]));
+    return b.isEmpty() ? null : b.expandByScalar(1.5);
+  }, [parts]);
+  const geometry = useMemo(() => {
+    if (!box) return null;
+    const pts: number[] = [];
+    for (const b of bands.slice(1)) {
+      const z = b.z0;
+      if (z > box.max.z) continue;
+      const c = [[box.min.x, box.min.y], [box.max.x, box.min.y], [box.max.x, box.max.y], [box.min.x, box.max.y]];
+      for (let k = 0; k < 4; k++) pts.push(c[k][0], c[k][1], z, c[(k + 1) % 4][0], c[(k + 1) % 4][1], z);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    return g;
+  }, [box, bands]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  if (!geometry || !box) return null;
+  return (
+    <>
+      <lineSegments geometry={geometry} renderOrder={6}>
+        <lineBasicMaterial color="#ffd43b" transparent opacity={0.8} depthTest={false} />
+      </lineSegments>
+      {bands.slice(1).map((b, i) =>
+        b.z0 <= box.max.z ? (
+          <Html key={i} position={[box.max.x, box.min.y, b.z0]} className="change-label" zIndexRange={[20, 10]}>
+            第 {layers[i + 1]} 層換色・Z {b.z0.toFixed(2)}
+          </Html>
+        ) : null,
+      )}
+    </>
   );
 }
 

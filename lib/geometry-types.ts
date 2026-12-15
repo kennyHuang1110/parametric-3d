@@ -4,6 +4,7 @@ import type { Values } from './template';
 import type { Op, Project } from './studio/types';
 import type { StepNote } from './studio/build';
 import type { ImageLayout, ImageShape } from './studio/image-body';
+import type { ColorPlan } from './studio/colors';
 
 export type ImageRegionsResult = { ok: true; layout: ImageLayout } | { ok: false; error: string };
 
@@ -71,6 +72,8 @@ export interface GeometryApi {
   analyze(buildId: number, opts: CheckOptions): Promise<AnalysisResult | null>;
   /** An image body's regions (mm) and roles, for picking. */
   imageRegions(shape: ImageShape): Promise<ImageRegionsResult>;
+  /** Parts cut into colour-by-height bands, one part per band. */
+  bandParts(parts: { positions: Float32Array; indices: Uint32Array }[], plan: ColorPlan): Promise<MeshPart[]>;
 }
 
 /** Bounding-box size of each printable object (parts grouped by `object`). */

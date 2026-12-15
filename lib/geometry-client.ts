@@ -2,8 +2,9 @@
 
 import * as Comlink from 'comlink';
 import type { CheckOptions } from './analysis';
-import type { AnalysisResult, BuildResult, GeometryApi, ImageRegionsResult, SceneResult } from './geometry-types';
+import type { AnalysisResult, BuildResult, GeometryApi, ImageRegionsResult, MeshPart, SceneResult } from './geometry-types';
 import type { ImageShape } from './studio/image-body';
+import type { ColorPlan } from './studio/colors';
 import type { Project } from './studio/types';
 import type { Values } from './template';
 
@@ -119,4 +120,9 @@ export function buildOnce(id: string, values: Values): Promise<BuildResult> {
 /** An image body's regions for the region picker. */
 export function imageRegions(shape: ImageShape): Promise<ImageRegionsResult> {
   return call<ImageRegionsResult>((a) => a.imageRegions(shape));
+}
+
+/** Parts cut into colour-by-height bands (copies are sent: the caller keeps its parts). */
+export function bandParts(parts: { positions: Float32Array; indices: Uint32Array }[], plan: ColorPlan): Promise<MeshPart[]> {
+  return call<MeshPart[]>((a) => a.bandParts(parts.map((p) => ({ positions: p.positions.slice(), indices: p.indices.slice() })), plan));
 }

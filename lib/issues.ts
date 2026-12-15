@@ -6,7 +6,7 @@
 import type { ManifoldToplevel } from 'manifold-3d';
 import type { MeshLike, PartAnalysis } from './analysis';
 
-export type IssueKind = 'overhang' | 'bridge' | 'thin' | 'narrow' | 'ring';
+export type IssueKind = 'overhang' | 'bridge' | 'thin' | 'narrow' | 'ring' | 'overlap';
 
 export interface Issue {
   kind: IssueKind;
@@ -17,8 +17,10 @@ export interface Issue {
   max: [number, number, number];
   /** mm²: patch area (overhang, bridge, thin) or stroke area (narrow). */
   area: number;
-  /** mm: thinnest wall (thin), stroke width (narrow) or material left beside the hole (ring). */
+  /** mm: thinnest wall (thin), stroke width (narrow) or material left beside the hole (ring); mm³ shared (overlap). */
   size?: number;
+  /** overlap: the other part. */
+  other?: number;
 }
 
 export interface FeatureOptions {
@@ -209,4 +211,33 @@ export function featureIssues(M: ManifoldToplevel, parts: MeshLike[], opts: Feat
     ...out.filter((g) => g.kind === 'ring').sort((p, q) => (p.size ?? 0) - (q.size ?? 0)).slice(0, MAX_PER_KIND),
     ...out.filter((g) => g.kind === 'narrow').sort((p, q) => q.area - p.area).slice(0, MAX_PER_KIND),
   ];
+}
+
+/**
+ * Parts that share volume: a slicer can't tell which filament the shared part
+ * gets, so colour by part goes wrong there. Touching (shared faces) is fine.
+ */
+export function overlapIssues(M: ManifoldToplevel, parts: MeshLike[]): Issue[] {
+  if (parts.length < 2 || parts.length > 24) return [];
+  const mans = parts.map((p) => {
+    try {
+      return M.Manifold.ofMesh(new M.Mesh({ numProp: 3, vertProperties: p.positions, triVerts: p.indices }));
+    } catch {
+      return null;
+    }
+  });
+  const out: Issue[] = [];
+  for (let i = 0; i < mans.length; i++)
+    for (let j = i + 1; j < mans.length; j++) {
+      const a = mans[i], b = mans[j];
+      if (!a || !b) continue;
+      const ba = a.boundingBox(), bb = b.boundingBox();
+      if ([0, 1, 2].some((k) => ba.min[k] >= bb.max[k] || bb.min[k] >= ba.max[k])) continue;
+      const both = a.intersect(b);
+      const v = both.volume();
+      if (v < 0.01) continue;
+      const box = both.boundingBox();
+      out.push({ kind: 'overlap', part: i, other: j, area: 0, size: v, min: [...box.min] as Issue['min'], max: [...box.max] as Issue['max'], center: [0, 1, 2].map((k) => (box.min[k] + box.max[k]) / 2) as Issue['center'] });
+    }
+  return out.sort((p, q) => (q.size ?? 0) - (p.size ?? 0)).slice(0, MAX_PER_KIND);
 }

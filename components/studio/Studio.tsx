@@ -6,7 +6,7 @@ import Link from 'next/link';
 import * as THREE from 'three';
 import { templates, getTemplate } from '@/templates';
 import { normalizeValues } from '@/lib/template';
-import { analyzeBuild, createSceneBuilder } from '@/lib/geometry-client';
+import { analyzeBuild, bandParts, createSceneBuilder } from '@/lib/geometry-client';
 import type { AnalysisResult, BuildStats, SceneMesh, ScenePart } from '@/lib/geometry-types';
 import type { StepNote } from '@/lib/studio/build';
 import { normalizePrint, type PrintSettings } from '@/lib/estimate';
@@ -39,6 +39,8 @@ import {
 import printers from '@/config/printers.json';
 import ParamPanel, { type Formulas } from '../ParamPanel';
 import PrintPanel from '../PrintPanel';
+import ColorPanel from './ColorPanel';
+import { colorBands, layerFrom } from '@/lib/studio/colors';
 import type { Focus } from '../FocusMarker';
 
 const StudioViewer = dynamic(() => import('./StudioViewer'), {
@@ -217,6 +219,17 @@ export default function Studio() {
   }, []);
 
   const overBed = !!stats && stats.size.some((v, i) => v > PRINTER.bed[i] + 1e-6);
+  const plan = project.colors;
+  const bands = useMemo(() => (plan?.mode === 'height' && plan.changes.length ? colorBands(plan) : null), [plan]);
+  const bandLayers = useMemo(() => (bands && plan ? bands.map((b) => (Number.isFinite(b.z0) ? layerFrom(plan, b.z0) : 1)) : []), [bands, plan]);
+  const export3mf = async () => {
+    try {
+      const out = bands && plan ? await bandParts(parts, plan) : parts;
+      downloadBlob(to3mf(out), `${safeFileName(stamp())}.3mf`);
+    } catch (e) {
+      setError(`匯出失敗：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   const stamp = () => {
     const d = new Date();
     const p = (n: number) => String(n).padStart(2, '0');
@@ -407,6 +420,8 @@ export default function Studio() {
 
         {body && <Inspector key={body.id} body={body} vars={formulaInfo.vars} errors={formulaInfo.errors} onDrop={() => dropToBed(body)} onSketch={() => setSketching(body.id)} />}
 
+        {parts.length > 0 && <ColorPanel plan={plan} parts={parts} onChange={(c) => s.commit({ ...useStudio.getState().project, colors: c }, 'colors')} />}
+
         <PrintPanel
           parts={parts}
           analysis={analysis?.buildId === buildId ? analysis : null}
@@ -454,6 +469,8 @@ export default function Studio() {
             measurePts={measurePts}
             onMeasurePt={(p) => setMeasurePts((old) => (old.length >= 2 ? [p] : [...old, p]))}
             focus={focus}
+            bands={bands}
+            bandLayers={bandLayers}
           />
         </div>
 
@@ -614,7 +631,7 @@ export default function Studio() {
             <button type="button" className="secondary" onClick={() => downloadBlob(toBinaryStl(parts), `${safeFileName(stamp())}.stl`)} disabled={!parts.length || !!error || partial}>
               匯出 STL
             </button>
-            <button type="button" onClick={() => downloadBlob(to3mf(parts), `${safeFileName(stamp())}.3mf`)} disabled={!parts.length || !!error || partial}>
+            <button type="button" onClick={() => void export3mf()} disabled={!parts.length || !!error || partial}>
               匯出 3MF
             </button>
           </div>

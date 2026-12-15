@@ -11,9 +11,10 @@ import { getMesh } from './mesh-store';
 import { MeshImportError, parseMeshFile } from './mesh-import';
 import { parseMeshValue, type RawMesh } from './template';
 import { analyzeParts, type CheckOptions, type MeshLike } from './analysis';
-import { featureIssues, markIssues } from './issues';
+import { featureIssues, markIssues, overlapIssues } from './issues';
 import { buildScene as evalScene, type StepNote } from './studio/build';
 import { imageLayout, type ImageShape } from './studio/image-body';
+import { splitBands, type ColorPlan } from './studio/colors';
 import type { Project } from './studio/types';
 import type { AnalysisResult, BuildResult, GeometryApi, ImageRegionsResult, MeshPart, SceneMesh, ScenePart, SceneResult } from './geometry-types';
 
@@ -322,6 +323,7 @@ async function analyze(buildId: number, opts: CheckOptions): Promise<AnalysisRes
   const { M, track } = await loadManifold();
   const created = track(() => {
     try {
+      issues.push(...overlapIssues(M, meshes));
       issues.push(...featureIssues(M, meshes, { minWall: opts.minWall, minRing: opts.minRing ?? 1.5 }));
     } catch {
       /* slice checks are extra: the triangle checks stand */
@@ -506,5 +508,27 @@ async function imageRegions(shape: ImageShape): Promise<ImageRegionsResult> {
   return result;
 }
 
-const api: GeometryApi = { build, analyze, buildScene, imageRegions };
+/** Parts cut into colour-by-height bands, one part per band (for 3MF). */
+async function bandParts(parts: MeshLike[], plan: ColorPlan): Promise<MeshPart[]> {
+  const { M, track } = await loadManifold();
+  const out: MeshPart[] = [];
+  let error: string | null = null;
+  const created = track(() => {
+    try {
+      const solids = parts.map((p) => M.Manifold.ofMesh(new M.Mesh({ numProp: 3, vertProperties: p.positions, triVerts: p.indices })));
+      for (const { band, index, solid } of splitBands(M, solids, plan)) {
+        const lo = Number.isFinite(band.z0) ? band.z0.toFixed(2) : '0';
+        const hi = Number.isFinite(band.z1) ? band.z1.toFixed(2) : '頂';
+        out.push({ name: `第 ${index + 1} 段（Z ${lo}–${hi}）`, color: band.color, object: '模型', ...meshArrays(solid), volume: solid.volume(), area: solid.surfaceArea() });
+      }
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+  });
+  freeAll(created);
+  if (error) throw new Error(error);
+  return Comlink.transfer(out, out.flatMap((p) => [p.positions.buffer, p.indices.buffer]));
+}
+
+const api: GeometryApi = { build, analyze, buildScene, imageRegions, bandParts };
 Comlink.expose(api);
