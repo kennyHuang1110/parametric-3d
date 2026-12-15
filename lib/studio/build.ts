@@ -35,15 +35,33 @@ export interface SceneOut {
    * meets the sketch plane, in sketch coordinates (to trace or snap to).
    */
   ref: [number, number][][];
+  /** Steps that did nothing, broke or undid an earlier one (shown in the timeline). */
+  steps: StepNote[];
 }
+
+export interface StepNote {
+  bodyId: string;
+  level: 'warn' | 'error';
+  msg: string;
+}
+
+/** Smallest volume change (mm³) that counts as a cut touching something. */
+const TOUCH = 1e-3;
+
+type Box = { min: number[]; max: number[] };
+const boxesMeet = (a: Box, b: Box) => [0, 1, 2].every((k) => a.min[k] <= b.max[k] + 1e-6 && b.min[k] <= a.max[k] + 1e-6);
+const sumVolume = (ps: { solid: Manifold }[]) => ps.reduce((n, p) => n + p.solid.volume(), 0);
 
 // Shapes are cached as plain arrays (WASM objects are freed after each build).
 const cache = new Map<string, { vert: Float32Array; tri: Uint32Array }>();
 
 export function buildScene(project: Project, deps: SceneDeps, focus?: string | null): SceneOut {
   const { M } = deps;
-  const out: SceneOut = { parts: [], tools: [], local: [], notes: [], ref: [] };
+  const out: SceneOut = { parts: [], tools: [], local: [], notes: [], ref: [], steps: [] };
   let parts: SceneOut['parts'] = [];
+  const warn = (b: Body, msg: string, level: StepNote['level'] = 'warn') => out.steps.push({ bodyId: b.id, level, msg });
+  // Earlier cuts, to tell when a later added body fills one back in.
+  const cuts: { name: string; solid: Manifold; box: Box }[] = [];
 
   for (const b of project.bodies) {
     if (b.id === focus && parts.length) {
@@ -61,20 +79,47 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
         if (r.note) out.notes.push(`「${b.name}」：${r.note}`);
       } else local = shapeSolid(b.shape, deps);
     } catch (e) {
-      out.notes.push(`「${b.name}」：${e instanceof Error ? e.message : String(e)}`);
+      const msg = e instanceof Error ? e.message : String(e);
+      out.notes.push(`「${b.name}」：${msg}`);
+      warn(b, msg, 'error');
       continue;
     }
     out.local.push({ bodyId: b.id, solid: local });
-    if (b.hidden || local.isEmpty()) continue;
+    if (b.hidden) continue;
+    if (local.isEmpty()) {
+      warn(b, '形狀是空的');
+      continue;
+    }
     const solid = place(M, local, b);
+    const box = solid.boundingBox() as Box;
 
     if (b.op === 'add') {
+      for (const c of cuts) {
+        if (boxesMeet(box, c.box) && solid.intersect(c.solid).volume() > TOUCH) warn(b, `把「${c.name}」挖掉的地方填回去了`);
+      }
       parts = parts.map((p) => ({ ...p, solid: p.solid.subtract(solid) }));
       parts.push({ bodyId: b.id, name: b.name, color: b.color, solid });
     } else {
       out.tools.push({ bodyId: b.id, name: b.name, op: b.op, solid });
+      if (!parts.length) {
+        warn(b, b.op === 'cut' ? '前面沒有東西可以挖' : '前面沒有東西可以取交集');
+        continue;
+      }
+      const touched = parts.some((p) => boxesMeet(box, p.solid.boundingBox() as Box));
+      const before = touched ? sumVolume(parts) : 0;
       parts = parts.map((p) => ({ ...p, solid: b.op === 'cut' ? p.solid.subtract(solid) : p.solid.intersect(solid) }));
+      const after = touched ? sumVolume(parts) : 0;
+      if (b.op === 'cut') {
+        if (!touched || before - after < TOUCH) warn(b, '挖除沒有碰到實體（位置或大小不對？）');
+        else if (after < TOUCH) warn(b, '挖掉後什麼都不剩');
+        cuts.push({ name: b.name, solid, box });
+      } else if (!touched || after < TOUCH) warn(b, '交集結果為空（兩者沒有重疊）');
+      else if (before - after < TOUCH) warn(b, '交集沒有改變任何東西（整個模型都在它裡面）');
     }
+  }
+  for (const p of parts) {
+    const b = project.bodies.find((x) => x.id === p.bodyId);
+    if (b && p.solid.isEmpty() && !out.steps.some((n) => n.bodyId === b.id)) warn(b, '被後面的挖除或交集整個去掉了');
   }
   out.parts = parts.filter((p) => !p.solid.isEmpty());
   return out;

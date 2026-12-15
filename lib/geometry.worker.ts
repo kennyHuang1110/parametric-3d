@@ -11,7 +11,7 @@ import { getMesh } from './mesh-store';
 import { MeshImportError, parseMeshFile } from './mesh-import';
 import { parseMeshValue, type RawMesh } from './template';
 import { analyzeParts, type CheckOptions, type MeshLike } from './analysis';
-import { buildScene as evalScene } from './studio/build';
+import { buildScene as evalScene, type StepNote } from './studio/build';
 import type { Project } from './studio/types';
 import type { AnalysisResult, BuildResult, GeometryApi, MeshPart, SceneMesh, ScenePart, SceneResult } from './geometry-types';
 
@@ -380,12 +380,14 @@ async function buildScene(project: Project, focus?: string | null): Promise<Scen
   const tools: SceneMesh[] = [];
   const local: SceneMesh[] = [];
   let ref: [number, number][][] = [];
+  let steps: StepNote[] = [];
   let volume = 0, area = 0, triangles = 0;
   let error: string | null = null;
   const created = track(() => {
     try {
       const out = evalScene(project, { M, text, meshes: meshesByRef, template }, focus);
       ref = out.ref;
+      steps = out.steps;
       notes.push(...out.notes);
       for (const p of out.parts) {
         const status = p.solid.status();
@@ -430,6 +432,7 @@ async function buildScene(project: Project, focus?: string | null): Promise<Scen
     local,
     notes,
     ref,
+    steps,
     stats: {
       size: parts.length ? [max[0] - min[0], max[1] - min[1], max[2] - min[2]] : [0, 0, 0],
       volume,

@@ -8,6 +8,7 @@ import { templates, getTemplate } from '@/templates';
 import { normalizeValues } from '@/lib/template';
 import { analyzeBuild, createSceneBuilder } from '@/lib/geometry-client';
 import type { AnalysisResult, BuildStats, SceneMesh, ScenePart } from '@/lib/geometry-types';
+import type { StepNote } from '@/lib/studio/build';
 import { normalizePrint, type PrintSettings } from '@/lib/estimate';
 import { safeFileName } from '@/lib/names';
 import { downloadBlob, toBinaryStl } from '@/lib/export/stl';
@@ -63,6 +64,11 @@ export default function Studio() {
   const [local, setLocal] = useState<SceneMesh[]>([]);
   const [stats, setStats] = useState<BuildStats | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
+  const [steps, setSteps] = useState<StepNote[]>([]);
+  /** Preview only the timeline up to (and including) this body. */
+  const [upTo, setUpTo] = useState<string | null>(null);
+  const upToIx = upTo ? project.bodies.findIndex((b) => b.id === upTo) : -1;
+  const partial = upToIx >= 0 && upToIx < project.bodies.length - 1;
   const [error, setError] = useState<string | null>(null);
   const [buildId, setBuildId] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -93,6 +99,7 @@ export default function Studio() {
           setLocal(r.local);
           setStats(r.stats);
           setNotes(r.notes);
+          setSteps(r.steps);
           setRefOutline(r.ref);
           setBuildId(r.buildId);
           setError(null);
@@ -102,8 +109,20 @@ export default function Studio() {
   );
   useEffect(() => {
     setBusy(true);
-    build(project, sketching);
-  }, [project, build, sketching]);
+    build(partial ? { ...project, bodies: project.bodies.slice(0, upToIx + 1) } : project, sketching);
+  }, [project, build, sketching, partial, upToIx]);
+  // The step previewed up to was deleted: show everything again.
+  useEffect(() => {
+    if (upTo && upToIx < 0) setUpTo(null);
+  }, [upTo, upToIx]);
+  /** Each body's problems: formulas that don't work, then what the build found. */
+  const stepNotes = useMemo(() => {
+    const m = new Map<string, StepNote[]>();
+    const push = (n: StepNote) => m.set(n.bodyId, [...(m.get(n.bodyId) ?? []), n]);
+    for (const e of formulaInfo.errors) if (e.bodyId) push({ bodyId: e.bodyId, level: 'error', msg: `公式：${e.msg}` });
+    for (const n of steps) push(n);
+    return m;
+  }, [formulaInfo, steps]);
 
   // Model extent per axis, for the section slider.
   const extent = useMemo(() => {
@@ -331,12 +350,31 @@ export default function Studio() {
           <h2>時間軸（由上往下套用）</h2>
           {project.bodies.length === 0 && <p className="muted">還沒有東西。從上面新增一個形狀開始。</p>}
           <ol>
-            {project.bodies.map((b, i) => (
-              <li key={b.id} className={`${b.id === selected ? 'active' : ''}${b.hidden ? ' hidden-body' : ''}`}>
+            {project.bodies.map((b, i) => {
+              const bad = stepNotes.get(b.id) ?? [];
+              const level = bad.some((n) => n.level === 'error') ? 'error' : bad.length ? 'warn' : '';
+              const after = partial && i > upToIx;
+              return (
+              <li key={b.id} className={`${b.id === selected ? 'active' : ''}${b.hidden ? ' hidden-body' : ''}${after ? ' after-step' : ''}`} data-status={level || 'ok'}>
                 <button type="button" className="tree-main" onClick={() => s.select(b.id)}>
                   <span className={`op op-${b.op}`}>{OP_LABELS[b.op]}</span>
                   <span className="swatch" style={{ background: b.op === 'add' ? b.color : 'transparent' }} />
                   <span className="tree-name">{b.name}</span>
+                  {level && (
+                    <span className={`step-flag step-${level}`} title={bad.map((n) => n.msg).join('\n')} aria-label={level === 'error' ? '錯誤' : '注意'}>
+                      {level === 'error' ? '✕' : '!'}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={`link${upTo === b.id && partial ? ' on' : ''}`}
+                  title={upTo === b.id && partial ? '顯示全部步驟' : '只預覽到這一步（後面的先不套用）'}
+                  aria-label={`預覽到「${b.name}」`}
+                  disabled={i === project.bodies.length - 1 && !partial}
+                  onClick={() => setUpTo(upTo === b.id && partial ? null : b.id)}
+                >
+                  到此
                 </button>
                 <button type="button" className="link" title={b.hidden ? '顯示' : '隱藏（暫時不套用）'} onClick={() => s.update(b.id, { hidden: !b.hidden })}>
                   {b.hidden ? '顯示' : '隱藏'}
@@ -347,8 +385,18 @@ export default function Studio() {
                 <button type="button" className="link" title="往後" disabled={i === project.bodies.length - 1} onClick={() => s.reorder(b.id, 1)}>
                   ↓
                 </button>
+                {bad.length > 0 && (
+                  <ul className="step-notes">
+                    {bad.map((n, k) => (
+                      <li key={k} className={`step-${n.level}`}>
+                        {n.msg}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </li>
-            ))}
+              );
+            })}
           </ol>
         </section>
 
@@ -464,7 +512,6 @@ export default function Studio() {
           >
             量測
           </button>
-          {busy && <span className="muted">計算中…</span>}
           {section.on && (
             <span className="section-bar">
               <select aria-label="剖面方向" value={section.axis} onChange={(e) => { const axis = e.target.value as Section['axis']; setSection((v) => ({ ...v, axis, pos: middle(axis) })); }}>
@@ -507,6 +554,14 @@ export default function Studio() {
           {busy && <span className="muted">計算中…</span>}
         </div>
 
+        {partial && (
+          <div className="banner banner-info banner-step" role="status">
+            只預覽到第 {upToIx + 1} 步「{project.bodies[upToIx].name}」，後面 {project.bodies.length - upToIx - 1} 步先不套用（匯出也停用）
+            <button type="button" className="link" onClick={() => setUpTo(null)}>
+              顯示全部
+            </button>
+          </div>
+        )}
         {error ? (
           <div className="banner banner-error" role="alert">
             {error}（預覽顯示的是上一個有效結果）
@@ -545,10 +600,10 @@ export default function Studio() {
             <span />
           )}
           <div className="hud-actions">
-            <button type="button" className="secondary" onClick={() => downloadBlob(toBinaryStl(parts), `${safeFileName(stamp())}.stl`)} disabled={!parts.length || !!error}>
+            <button type="button" className="secondary" onClick={() => downloadBlob(toBinaryStl(parts), `${safeFileName(stamp())}.stl`)} disabled={!parts.length || !!error || partial}>
               匯出 STL
             </button>
-            <button type="button" onClick={() => downloadBlob(to3mf(parts), `${safeFileName(stamp())}.3mf`)} disabled={!parts.length || !!error}>
+            <button type="button" onClick={() => downloadBlob(to3mf(parts), `${safeFileName(stamp())}.3mf`)} disabled={!parts.length || !!error || partial}>
               匯出 3MF
             </button>
           </div>

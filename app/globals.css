@@ -222,6 +222,17 @@ input.formula { color: var(--accent); font-family: ui-monospace, monospace; }
 .studio-tree .tree-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .studio-tree .swatch { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); flex: none; }
 .studio-tree .op { font-size: 11px; padding: 1px 6px; border-radius: 999px; flex: none; }
+.studio-tree li { flex-wrap: wrap; }
+.studio-tree li.after-step { opacity: 0.4; }
+.studio-tree li .link.on { color: var(--accent); font-weight: 600; }
+.studio-tree .step-flag { flex: none; margin-left: auto; width: 16px; height: 16px; border-radius: 50%; font-size: 11px; line-height: 16px; text-align: center; font-weight: 700; color: #1b1d22; }
+.studio-tree .step-flag.step-warn { background: var(--warn); }
+.studio-tree .step-flag.step-error { background: var(--error); }
+.studio-tree .step-notes { flex-basis: 100%; margin: 0 0 4px 34px; padding: 0; list-style: none; font-size: 12px; }
+.studio-tree .step-notes li { display: block; }
+.studio-tree .step-notes .step-warn { color: #ffd98a; }
+.studio-tree .step-notes .step-error { color: #ffb3b3; }
+.studio .banner-step { top: 104px; }
 .op-add { background: rgba(110, 200, 140, 0.18); color: #a8e6bd; }
 .op-cut { background: rgba(255, 107, 107, 0.18); color: #ffb3b3; }
 .op-intersect { background: rgba(110, 168, 254, 0.18); color: #b9d3ff; }

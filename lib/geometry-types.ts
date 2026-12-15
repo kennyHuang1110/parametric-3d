@@ -1,6 +1,7 @@
 import type { CheckOptions, PartAnalysis } from './analysis';
 import type { Values } from './template';
 import type { Op, Project } from './studio/types';
+import type { StepNote } from './studio/build';
 
 export interface MeshPart {
   name: string;
@@ -51,7 +52,7 @@ export interface SceneMesh {
   indices: Uint32Array;
 }
 export type SceneResult =
-  | { ok: true; buildId: number; parts: ScenePart[]; tools: SceneMesh[]; local: SceneMesh[]; stats: BuildStats; notes: string[]; ref: [number, number][][] }
+  | { ok: true; buildId: number; parts: ScenePart[]; tools: SceneMesh[]; local: SceneMesh[]; stats: BuildStats; notes: string[]; ref: [number, number][][]; steps: StepNote[] }
   | { ok: false; error: string };
 
 export interface GeometryApi {
