@@ -12,7 +12,10 @@ import { normalizePrint, type PrintSettings } from '@/lib/estimate';
 import { safeFileName } from '@/lib/names';
 import { downloadBlob, toBinaryStl } from '@/lib/export/stl';
 import { to3mf } from '@/lib/export/threemf';
-import { useStudio } from '@/lib/studio/store';
+import { tplSchema, useStudio } from '@/lib/studio/store';
+import { applyFormulas, unbindMoved, type FormulaError } from '@/lib/studio/formulas';
+import type { Vars } from '@/lib/expr';
+import VarsPanel from './VarsPanel';
 import { normalizeProject, OP_LABELS, SHAPE_LABELS, type Body, type Op, type ShapeKind, type Vec3 } from '@/lib/studio/types';
 import { rectLoop } from '@/lib/studio/sketch';
 import SketchEditor from './SketchEditor';
@@ -31,7 +34,7 @@ import {
   withShapeValue,
 } from '@/lib/studio/schemas';
 import printers from '@/config/printers.json';
-import ParamPanel from '../ParamPanel';
+import ParamPanel, { type Formulas } from '../ParamPanel';
 import PrintPanel from '../PrintPanel';
 
 const StudioViewer = dynamic(() => import('./StudioViewer'), {
@@ -50,6 +53,9 @@ export default function Studio() {
   const s = useStudio();
   const { project, selected } = s;
   const body = project.bodies.find((b) => b.id === selected) ?? null;
+  // Variables' values and any formula that doesn't work (the fields keep their last good value).
+  const formulaInfo = useMemo(() => applyFormulas(project, tplSchema), [project]);
+  const varErrors = useMemo(() => Object.fromEntries(formulaInfo.errors.filter((e) => e.bodyId === null).map((e) => [e.key, e.msg])), [formulaInfo]);
 
   const [parts, setParts] = useState<ScenePart[]>([]);
   const [tools, setTools] = useState<SceneMesh[]>([]);
@@ -180,7 +186,10 @@ export default function Studio() {
     // A linear pattern stepping down puts its last copy lowest (circular copies turn about Z: same height).
     const p = b.pattern;
     if (p.kind === 'linear') minZ += Math.min(0, p.step[2] * (Math.max(1, Math.round(p.n)) - 1));
-    if (Number.isFinite(minZ)) s.update(b.id, { pos: [b.pos[0], b.pos[1], Math.round((b.pos[2] - minZ) * 1000) / 1000] });
+    if (Number.isFinite(minZ)) {
+      const pos: Vec3 = [b.pos[0], b.pos[1], Math.round((b.pos[2] - minZ) * 1000) / 1000];
+      s.update(b.id, { pos, exprs: unbindMoved(b, { pos }) });
+    }
   };
 
   const addSketch = () => {
@@ -284,6 +293,8 @@ export default function Studio() {
           </select>
         </section>
 
+        <VarsPanel vars={formulaInfo.vars} errors={varErrors} />
+
         <section className="studio-tree">
           <h2>時間軸（由上往下套用）</h2>
           {project.bodies.length === 0 && <p className="muted">還沒有東西。從上面新增一個形狀開始。</p>}
@@ -309,7 +320,7 @@ export default function Studio() {
           </ol>
         </section>
 
-        {body && <Inspector key={body.id} body={body} onDrop={() => dropToBed(body)} onSketch={() => setSketching(body.id)} />}
+        {body && <Inspector key={body.id} body={body} vars={formulaInfo.vars} errors={formulaInfo.errors} onDrop={() => dropToBed(body)} onSketch={() => setSketching(body.id)} />}
 
         <PrintPanel
           parts={parts}
@@ -335,7 +346,10 @@ export default function Studio() {
             bodies={project.bodies}
             selected={selected}
             onSelect={s.select}
-            onPlace={(id, place) => s.update(id, place)}
+            onPlace={(id, place) => {
+              const b = useStudio.getState().project.bodies.find((x) => x.id === id);
+              if (b) s.update(id, { ...place, exprs: unbindMoved(b, place) });
+            }}
             mode={s.mode}
             snap={s.snap}
             bed={PRINTER.bed}
@@ -355,6 +369,7 @@ export default function Studio() {
             sketch={sketchBody.shape}
             refs={refOutline}
             revolve={sketchBody.shape.mode === 'revolve'}
+            vars={formulaInfo.vars}
             onChange={({ loops, dims }, key) => {
               const b = useStudio.getState().project.bodies.find((x) => x.id === sketchBody.id);
               if (b?.shape.kind === 'sketch') s.update(b.id, { shape: { ...b.shape, loops, dims } }, key && `sketch:${key}`);
@@ -446,10 +461,29 @@ export default function Studio() {
   );
 }
 
-function Inspector({ body, onDrop, onSketch }: { body: Body; onDrop: () => void; onSketch: () => void }) {
+/** exprs with one field bound to a formula, or unbound (null). */
+function withExpr(exprs: Body['exprs'], key: string, expr: string | null): Body['exprs'] {
+  const next = { ...(exprs ?? {}) };
+  if (expr === null) delete next[key];
+  else next[key] = expr;
+  return Object.keys(next).length ? next : undefined;
+}
+
+function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars: Vars; errors: FormulaError[]; onDrop: () => void; onSketch: () => void }) {
   const s = useStudio();
   const id = body.id;
   const shape = body.shape;
+  /** Formula support for one section of fields ("shape", "place", …). */
+  const fx = (section: string): Formulas => ({
+    vars,
+    get: (k) => body.exprs?.[`${section}:${k}`],
+    set: (k, e) => s.update(id, { exprs: withExpr(body.exprs, `${section}:${k}`, e) }, `fx:${section}:${k}`),
+    error: (k) => errors.find((x) => x.bodyId === id && x.key === `${section}:${k}`)?.msg,
+  });
+  /** A value typed or dragged by hand replaces the field's formula. */
+  const manual = (section: string, k: string, patch: Partial<Body>): Partial<Body> =>
+    body.exprs?.[`${section}:${k}`] !== undefined ? { ...patch, exprs: withExpr(body.exprs, `${section}:${k}`, null) } : patch;
+  const sketchErr = errors.filter((x) => x.bodyId === id && x.key === 'sketch');
   const tpl = shape.kind === 'template' ? getTemplate(shape.templateId) : undefined;
 
   return (
@@ -498,7 +532,8 @@ function Inspector({ body, onDrop, onSketch }: { body: Body; onDrop: () => void;
               idPrefix="tpl-"
               schema={tpl.params}
               values={normalizeValues(tpl.params, shape.values)}
-              onChange={(k, v) => s.update(id, { shape: { ...shape, values: { ...normalizeValues(tpl.params, shape.values), [k]: v } } }, `tpl:${k}`)}
+              formulas={fx('tpl')}
+              onChange={(k, v) => s.update(id, manual('tpl', k, { shape: { ...shape, values: { ...normalizeValues(tpl.params, shape.values), [k]: v } } }), `tpl:${k}`)}
             />
           )}
         </>
@@ -509,13 +544,19 @@ function Inspector({ body, onDrop, onSketch }: { body: Body; onDrop: () => void;
               <button type="button" onClick={onSketch}>
                 編輯草圖（{shape.loops.length} 個輪廓）
               </button>
+              {sketchErr.map((e, i) => (
+                <small key={i} className="help error-text">
+                  {e.msg}
+                </small>
+              ))}
             </div>
           )}
           <ParamPanel
             idPrefix="shape-"
             schema={SHAPE_SCHEMAS[shape.kind]}
             values={shapeValues(shape)}
-            onChange={(k, v) => s.update(id, { shape: withShapeValue(shape, k, v) }, `shape:${k}`)}
+            formulas={fx('shape')}
+            onChange={(k, v) => s.update(id, manual('shape', k, { shape: withShapeValue(shape, k, v) }), `shape:${k}`)}
           />
         </>
       )}
@@ -526,16 +567,17 @@ function Inspector({ body, onDrop, onSketch }: { body: Body; onDrop: () => void;
           idPrefix="place-"
           schema={PLACE_SCHEMA}
           values={placeValues(body)}
-          onChange={(k, v) => s.update(id, withPlaceValue(body, k, Number(v)), `place:${k}`)}
+          formulas={fx('place')}
+          onChange={(k, v) => s.update(id, manual('place', k, withPlaceValue(body, k, Number(v))), `place:${k}`)}
         />
       </fieldset>
       {shape.kind !== 'mesh' && shape.kind !== 'template' && (
         <fieldset className="param-group">
           <legend>抽殼與邊緣</legend>
-          <ParamPanel idPrefix="finish-" schema={FINISH_SCHEMA} values={finishValues(body)} onChange={(k, v) => s.update(id, withFinishValue(body, k, v), `finish:${k}`)} />
+          <ParamPanel idPrefix="finish-" schema={FINISH_SCHEMA} values={finishValues(body)} formulas={fx('finish')} onChange={(k, v) => s.update(id, manual('finish', k, withFinishValue(body, k, v)), `finish:${k}`)} />
         </fieldset>
       )}
-      <ParamPanel idPrefix="copy-" schema={COPY_SCHEMA} values={copyValues(body)} onChange={(k, v) => s.update(id, withCopyValue(body, k, v), `copy:${k}`)} />
+      <ParamPanel idPrefix="copy-" schema={COPY_SCHEMA} values={copyValues(body)} formulas={fx('copy')} onChange={(k, v) => s.update(id, manual('copy', k, withCopyValue(body, k, v)), `copy:${k}`)} />
 
       <div className="sidebar-actions">
         <button

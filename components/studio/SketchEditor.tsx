@@ -1,8 +1,11 @@
 'use client';
 
 import { importVector } from '@/lib/studio/vector-import';
+import { evaluate, isPlainNumber, type Vars } from '@/lib/expr';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  dimValue as shownValue,
+  dimWithValue as withValue,
   arcInfo,
   arcPoints,
   axisEdges,
@@ -63,6 +66,8 @@ interface Props {
   refs: [number, number][][];
   revolve: boolean;
   onClose: () => void;
+  /** The project's variables, for formulas typed into dimensions. */
+  vars?: Vars;
 }
 
 type View = { cx: number; cy: number; k: number }; // centre in mm, px per mm
@@ -107,46 +112,6 @@ const TOOLS: { kind: ToolKind; label: string; title: string }[] = [
 /** Tools that pick points (loop centres show up as pickable crosses). */
 const POINT_TOOLS: ToolKind[] = ['dx', 'dy', 'dist', 'symY', 'symX', 'symL', 'dline', 'tan'];
 
-/** The value a user sees and types for a constraint (mm or °); null if it has none. */
-function shownValue(d: Dim): number | null {
-  switch (d.kind) {
-    case undefined:
-    case 'len':
-      return d.len;
-    case 'angle':
-      return d.deg;
-    case 'dx':
-    case 'dy':
-    case 'dline':
-      return Math.abs(d.val);
-    case 'dist':
-      return d.val;
-    case 'arcR':
-      return d.r;
-    default:
-      return null;
-  }
-}
-/** The constraint with a typed value (distances keep their side; a negative value flips it). */
-function withValue(d: Dim, v: number): Dim {
-  switch (d.kind) {
-    case undefined:
-    case 'len':
-      return { ...d, len: round2(v) };
-    case 'angle':
-      return { ...d, deg: round2(v) };
-    case 'dx':
-    case 'dy':
-    case 'dline':
-      return { ...d, val: round2((Math.sign(d.val) || 1) * v) };
-    case 'dist':
-      return { ...d, val: round2(v) };
-    case 'arcR':
-      return { ...d, r: round2(v) };
-    default:
-      return d;
-  }
-}
 /** The constraint set to what the sketch measures now (a starting value to edit). */
 function measured(d: Dim, loops: Loop[]): Dim {
   const m = dimMeasure(d, loops) ?? 0;
@@ -174,7 +139,15 @@ const unitOf = (d: Dim) => (d.kind === 'angle' ? '°' : 'mm');
  * one, give corners a radius, lock lengths, angles, distances and relations
  * between edges. Y points up, like the body's own XY plane.
  */
-export default function SketchEditor({ name, sketch, onChange, refs, revolve, onClose }: Props) {
+/** A constraint without its formula (a plain number was typed). */
+const plain = (d: Dim): Dim => {
+  if (d.expr === undefined) return d;
+  const { expr: _e, ...rest } = d;
+  void _e;
+  return rest as Dim;
+};
+
+export default function SketchEditor({ name, sketch, onChange, refs, revolve, onClose, vars = {} }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ w: 600, h: 500, measured: false });
   const [view, setView] = useState<View>({ cx: 0, cy: 0, k: 6 });
@@ -763,14 +736,39 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     setInline({ kind: 'dim', dim: i >= 0 ? dims[i] : measured(d, draft), replace: i >= 0 ? i : undefined, x, y });
   };
 
+  /** A typed number or formula → value (and the formula, to keep); null after saying what's wrong. */
+  const readTyped = (raw: string): { v: number; expr?: string } | null => {
+    const t = raw.trim();
+    if (!t) return null;
+    if (isPlainNumber(t)) return { v: Number(t) };
+    try {
+      return { v: evaluate(t, vars), expr: t };
+    } catch (e) {
+      setWarn(`公式「${t}」：${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
+  };
+  /** A constraint with a typed value: a formula stays with it, a plain number unbinds it. */
+  const typedDim = (d: Dim, raw: string): Dim | null => {
+    const r = readTyped(raw);
+    if (!r) return null;
+    const next = plain(withValue(d, r.v));
+    return r.expr ? { ...next, expr: r.expr } : next;
+  };
+
   const applyInline = (raw: string) => {
-    const v = parseFloat(raw);
     const it = inlineRef.current;
     setInline(null);
-    if (!it || !Number.isFinite(v)) return;
-    if (it.kind === 'dim') applyDim(withValue(it.dim, v), it.replace);
-    else if (it.kind === 'arcR') lockArcRadius(it.loop, it.edge, v);
-    else setRadius(it.loop, it.pt, v);
+    if (!it) return;
+    if (it.kind === 'dim') {
+      const d = typedDim(it.dim, raw);
+      if (d) applyDim(d, it.replace);
+      return;
+    }
+    const r = readTyped(raw);
+    if (!r) return;
+    if (it.kind === 'arcR') lockArcRadius(it.loop, it.edge, r.v, r.expr);
+    else setRadius(it.loop, it.pt, r.v);
   };
 
   /**
@@ -778,14 +776,14 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
    * or short way round, and drags keep the radius (a chord too long for it
    * shrinks, if the rest of the sketch lets it).
    */
-  const lockArcRadius = (l: number, edge: number, R: number) => {
+  const lockArcRadius = (l: number, edge: number, R: number, expr?: string) => {
     const c = edgeLength(draft[l] ?? [], edge);
     // Typing a radius never resizes the sketch around the arc: too small is an error.
     if (!(R >= c / 2 - 1e-6)) {
       setWarn(`半徑至少要是弦長的一半（${fmtLen(c / 2)} mm）。`);
       return;
     }
-    const d: Dim = { kind: 'arcR', loop: l, edge, r: round2(R) };
+    const d: Dim = expr ? { kind: 'arcR', loop: l, edge, r: round2(R), expr } : { kind: 'arcR', loop: l, edge, r: round2(R) };
     const i = dims.findIndex((x) => dimKey(x) === dimKey(d));
     applyDim(d, i >= 0 ? i : undefined);
   };
@@ -1507,14 +1505,14 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
           <input
             className="sk-inline"
             style={{ left: inline.x - 36, top: inline.y - 16 }}
-            type="number"
-            step={inline.kind === 'r' ? 0.5 : inline.kind === 'arcR' ? grid : inline.dim.kind === 'angle' ? 1 : grid}
-            min={inline.kind === 'dim' && (inline.dim.kind === 'dx' || inline.dim.kind === 'dy') ? undefined : 0}
+            type="text"
+            inputMode="decimal"
+            title="數字，或用專案變數的公式（例如 寬-2*壁厚）"
             autoFocus
             aria-label={inline.kind === 'r' ? '圓角半徑（mm）' : inline.kind === 'arcR' ? '圓弧半徑（mm）' : inline.dim.kind === 'angle' ? '角度（°）' : inline.dim.kind === 'dx' || inline.dim.kind === 'dy' || inline.dim.kind === 'dist' ? '距離（mm）' : '邊長（mm）'}
             defaultValue={
               inline.kind === 'dim'
-                ? fmtLen(shownValue(inline.dim) ?? 0)
+                ? (inline.dim.expr ?? fmtLen(shownValue(inline.dim) ?? 0))
                 : inline.kind === 'arcR'
                   ? fmtLen(arcInfo(draft[inline.loop][inline.edge], draft[inline.loop][(inline.edge + 1) % draft[inline.loop].length], bulgeOf(draft[inline.loop][inline.edge]))?.R ?? 0)
                   : String(draft[inline.loop]?.[inline.pt]?.[2] ?? 0)
@@ -1647,16 +1645,26 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
                     {v !== null && (
                       <>
                         <input
-                          type="number"
-                          min={0}
-                          step={d.kind === 'angle' ? 1 : grid}
+                          type="text"
+                          inputMode="decimal"
+                          className={d.expr ? 'formula' : undefined}
                           aria-label={`${describe(d)}（${unitOf(d)}）`}
-                          defaultValue={v}
-                          key={v}
-                          onKeyDown={(e) => e.key === 'Enter' && applyDim(withValue(d, parseFloat(e.currentTarget.value)), i)}
-                          onBlur={(e) => parseFloat(e.currentTarget.value) !== v && applyDim(withValue(d, parseFloat(e.currentTarget.value)), i)}
+                          title={d.expr ? `公式 ${d.expr} = ${fmtLen(v)}` : '數字，或用專案變數的公式'}
+                          defaultValue={d.expr ?? v}
+                          key={`${v}:${d.expr ?? ''}`}
+                          onKeyDown={(e) => {
+                            if (e.key !== 'Enter') return;
+                            const n = typedDim(d, e.currentTarget.value);
+                            if (n) applyDim(n, i);
+                          }}
+                          onBlur={(e) => {
+                            const t = e.currentTarget.value.trim();
+                            if (t === (d.expr ?? String(v))) return;
+                            const n = typedDim(d, t);
+                            if (n) applyDim(n, i);
+                          }}
                         />
-                        <span className="unit">{unitOf(d)}</span>
+                        <span className="unit">{d.expr ? `= ${fmtLen(v)} ${unitOf(d)}` : unitOf(d)}</span>
                       </>
                     )}
                     <button type="button" className="link" onClick={() => unlockAt(i)} title="解除這個限制">

@@ -1,7 +1,12 @@
 'use client';
 
 import { create } from 'zustand';
+import { getTemplate } from '@/templates';
+import { applyFormulas } from './formulas';
 import { emptyProject, makeBody, newId, normalizeProject, type Body, type Project, type ShapeKind } from './types';
+
+/** Template param schemas, for formulas on template fields. */
+export const tplSchema = (id: string) => getTemplate(id)?.params;
 
 const KEY = 'p3d:studio';
 const HISTORY = 100;
@@ -78,8 +83,10 @@ export const useStudio = create<StudioState>((set, get) => ({
   lastKey: null,
   lastAt: 0,
 
-  commit: (next, key) => {
+  commit: (raw, key) => {
     const { project, past, lastKey, lastAt } = get();
+    // Bound fields follow the variables (and a formula just typed takes effect).
+    const next = applyFormulas(raw, tplSchema).project;
     const now = Date.now();
     const merge = key !== undefined && key === lastKey && now - lastAt < 1000;
     save(next);

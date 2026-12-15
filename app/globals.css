@@ -200,6 +200,20 @@ button.link.danger { color: var(--error); }
 .studio-add-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
 .studio-add-grid button { padding: 6px 4px; font-size: 13px; }
 .studio-add select { width: 100%; }
+/* Variables */
+.studio-vars { margin-bottom: 12px; }
+.var-list { list-style: none; margin: 0 0 6px; padding: 0; }
+.var-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 4px; }
+.var-list input { min-width: 0; padding: 4px 6px; font-size: 13px; }
+.var-list .var-name { width: 72px; flex: none; }
+.var-list .var-expr { flex: 1; font-family: ui-monospace, monospace; }
+.var-list .var-eq { color: var(--muted); }
+.var-list .var-val { width: 52px; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.var-list .var-err { flex-basis: 100%; }
+input.formula { color: var(--accent); font-family: ui-monospace, monospace; }
+.num input.formula { width: 130px; text-align: left; }
+.sketch-dims input.formula { width: 96px; }
+.formula-note { color: var(--accent); }
 .studio-tree ol { list-style: none; margin: 0; padding: 0; }
 .studio-tree li { display: flex; align-items: center; gap: 2px; border-radius: 6px; }
 .studio-tree li.active { background: var(--panel-2); outline: 1px solid var(--accent); }

@@ -6,6 +6,7 @@
  * Every shape's local origin is the centre of its footprint at its bottom
  * (z = 0), so a new body sits on the bed and rotates about its base.
  */
+import type { VarDef } from '../expr';
 import { normalizeValues, type Values } from '../template';
 import { SHAPE_SCHEMAS } from './schemas';
 import { cleanDims, rectLoop, type Dim, type Loop } from './sketch';
@@ -73,11 +74,15 @@ export interface Body {
   mirror: 'none' | 'x' | 'y' | 'z';
   /** Missing in projects saved before it existed. */
   finish?: Finish;
+  /** Fields bound to formulas of the project's variables: "section:key" → formula. */
+  exprs?: Record<string, string>;
 }
 
 export interface Project {
   version: 1;
   bodies: Body[];
+  /** Named values (each may be a formula of the others) that fields can use. */
+  vars?: VarDef[];
 }
 
 export const SHAPE_LABELS: Record<ShapeKind, string> = {
@@ -168,15 +173,30 @@ export function normalizeProject(x: unknown): Project | null {
       pattern: cleanPattern(b.pattern),
       mirror: ['none', 'x', 'y', 'z'].includes(b.mirror) ? b.mirror : 'none',
       finish: cleanFinish(b.finish),
+      exprs: cleanExprs(b.exprs),
     });
   }
-  return { version: 1, bodies };
+  const rawVars = (x as Project).vars;
+  const vars = Array.isArray(rawVars)
+    ? rawVars
+        .filter((v) => v && typeof v === 'object' && typeof v.name === 'string' && typeof v.expr === 'string')
+        .slice(0, 200)
+        .map((v) => ({ name: v.name.slice(0, 40), expr: v.expr.slice(0, 200) }))
+    : [];
+  return { version: 1, bodies, vars };
 }
 
 /** Own keys only ("toString" is in every object). */
 const own = (o: object, k: unknown): boolean => typeof k === 'string' && Object.hasOwn(o, k);
 const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const vec = (v: unknown, d: Vec3): Vec3 => (Array.isArray(v) && v.length === 3 && v.every(fin) ? (v as Vec3) : d);
+
+function cleanExprs(e: unknown): Record<string, string> | undefined {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(e)) if (/^(shape|place|finish|copy|tpl):[\w-]{1,40}$/.test(k) && typeof v === 'string' && v.length <= 200) out[k] = v;
+  return Object.keys(out).length ? out : undefined;
+}
 
 function cleanFinish(f: unknown): Finish {
   const q = (f ?? {}) as Record<string, unknown>;

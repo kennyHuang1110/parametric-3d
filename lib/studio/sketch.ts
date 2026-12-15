@@ -228,7 +228,11 @@ export type EdgeRef = { loop: number; edge: number };
 
 /** A locked edge length (the first kind there was, so `kind` may be missing). */
 export type LenDim = { kind?: 'len'; loop: number; edge: number; len: number };
-export type Dim =
+export type Dim = DimBase & {
+  /** The value as a formula of the project's variables (kept in step when they change). */
+  expr?: string;
+};
+type DimBase =
   | LenDim
   /** Edge kept horizontal / vertical. */
   | { kind: 'h' | 'v'; loop: number; edge: number }
@@ -810,6 +814,46 @@ function valueOf(d: Dim, v: number): Partial<Dim> {
   }
 }
 
+/** The value a user sees and types for a constraint (mm or °); null if it has none. */
+export function dimValue(d: Dim): number | null {
+  switch (d.kind) {
+    case undefined:
+    case 'len':
+      return d.len;
+    case 'angle':
+      return d.deg;
+    case 'dx':
+    case 'dy':
+    case 'dline':
+      return Math.abs(d.val);
+    case 'dist':
+      return d.val;
+    case 'arcR':
+      return d.r;
+    default:
+      return null;
+  }
+}
+/** The constraint with a typed value (distances keep their side; a negative value flips it). */
+export function dimWithValue(d: Dim, v: number): Dim {
+  switch (d.kind) {
+    case undefined:
+    case 'len':
+      return { ...d, len: r2(v) };
+    case 'angle':
+      return { ...d, deg: r2(v) };
+    case 'dx':
+    case 'dy':
+    case 'dline':
+      return { ...d, val: r2((Math.sign(d.val) || 1) * v) };
+    case 'dist':
+      return { ...d, val: r2(v) };
+    case 'arcR':
+      return { ...d, r: r2(v) };
+    default:
+      return d;
+  }
+}
 /** A pinned point (weight 0, default) or one that moves reluctantly (small weight). */
 export type Pin = PtRef & { w?: number };
 
@@ -995,7 +1039,14 @@ export const keepSatisfied = (dims: Dim[], loops: Loop[]) =>
 /** Validate constraints read from a saved project. */
 export function cleanDims(raw: unknown, loops: Loop[]): Dim[] {
   if (!Array.isArray(raw)) return [];
-  return raw.filter((d): d is Dim => !!d && typeof d === 'object' && dimValid(d as Dim, loops));
+  return raw
+    .filter((d): d is Dim => !!d && typeof d === 'object' && dimValid(d as Dim, loops))
+    .map((d) => {
+      if (d.expr === undefined || (typeof d.expr === 'string' && d.expr.length <= 200)) return d;
+      const { expr: _e, ...rest } = d;
+      void _e;
+      return rest as Dim;
+    });
 }
 
 /* ---------- Mirroring ---------- */

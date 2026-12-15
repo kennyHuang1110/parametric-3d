@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { evaluate, isPlainNumber, type Vars } from '@/lib/expr';
 import { MAX_MESH_BYTES, putMesh } from '@/lib/mesh-store';
 import { MESH_EXTENSIONS } from '@/lib/mesh-import';
 import { isImageValue, parseMeshValue, type ImageParam, type MeshParam, type NumberParam, type ParamDef, type ParamSchema, type ParamValue, type Values } from '@/lib/template';
@@ -11,9 +12,20 @@ interface ParamPanelProps {
   onChange: (key: string, value: ParamValue) => void;
   /** Prefix for input ids, when more than one panel is on the page. */
   idPrefix?: string;
+  /** Number fields also take formulas of these variables. */
+  formulas?: Formulas;
 }
 
-export default function ParamPanel({ schema, values, onChange, idPrefix = '' }: ParamPanelProps) {
+export interface Formulas {
+  vars: Vars;
+  get: (key: string) => string | undefined;
+  /** Bind (or with null unbind) a field to a formula. */
+  set: (key: string, expr: string | null) => void;
+  /** Error of a bound field's formula, if any. */
+  error?: (key: string) => string | undefined;
+}
+
+export default function ParamPanel({ schema, values, onChange, idPrefix = '', formulas }: ParamPanelProps) {
   // Group params, keeping the order they were declared in.
   const groups = new Map<string, [string, ParamDef][]>();
   for (const entry of Object.entries(schema)) {
@@ -30,7 +42,7 @@ export default function ParamPanel({ schema, values, onChange, idPrefix = '' }: 
         <fieldset key={group} className="param-group">
           <legend>{group}</legend>
           {entries.map(([key, def]) => (
-            <Field key={key} id={idPrefix + key} def={def} value={values[key]} onChange={(v) => onChange(key, v)} />
+            <Field key={key} id={idPrefix + key} def={def} value={values[key]} onChange={(v) => onChange(key, v)} formula={formulas && { ...formulas, key }} />
           ))}
         </fieldset>
       ))}
@@ -43,11 +55,13 @@ function Field({
   def,
   value,
   onChange,
+  formula,
 }: {
   id: string;
   def: ParamDef;
   value: ParamValue;
   onChange: (v: ParamValue) => void;
+  formula?: Formulas & { key: string };
 }) {
   const inputId = `param-${id}`;
 
@@ -116,7 +130,7 @@ function Field({
     return <MeshField inputId={inputId} def={def} value={String(value)} onChange={onChange} />;
   }
 
-  return <NumberField inputId={inputId} def={def} value={Number(value)} onChange={onChange} />;
+  return <NumberField inputId={inputId} def={def} value={Number(value)} onChange={onChange} formula={formula} />;
 }
 
 function MeshField({
@@ -311,25 +325,46 @@ function NumberField({
   def,
   value,
   onChange,
+  formula,
 }: {
   inputId: string;
   def: NumberParam;
   value: number;
   onChange: (v: number) => void;
+  formula?: Formulas & { key: string };
 }) {
   const step = def.step ?? (def.type === 'integer' ? 1 : 0.1);
+  const expr = formula?.get(formula.key);
+  const shown = expr ?? String(value);
   // Typing goes into a draft and is clamped only on blur / Enter; clamping on
   // every keystroke made values like 120 (min 10) impossible to type.
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
+  const [draft, setDraft] = useState(shown);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => setDraft(shown), [shown]);
+  const clamp = (n: number) => Math.min(def.max, Math.max(def.min, def.type === 'integer' ? Math.round(n) : n));
   const commit = () => {
-    const n = Number(draft);
-    if (draft.trim() !== '' && Number.isFinite(n)) {
-      onChange(Math.min(def.max, Math.max(def.min, def.type === 'integer' ? Math.round(n) : n)));
+    const t = draft.trim();
+    setErr(null);
+    if (formula && t !== '' && !isPlainNumber(t)) {
+      if (t === expr) return;
+      try {
+        evaluate(t, formula.vars);
+        formula.set(formula.key, t);
+      } catch (e) {
+        setErr(`公式「${t}」：${e instanceof Error ? e.message : String(e)}`);
+        setDraft(shown);
+      }
+      return;
+    }
+    const n = Number(t);
+    if (t !== '' && Number.isFinite(n)) {
+      // A plain number unbinds a formula (the caller drops it with the new value).
+      if (expr !== undefined || clamp(n) !== value) onChange(clamp(n));
     }
     // If clamping lands on the current value, value doesn't change; reset here.
-    setDraft(String(value));
+    setDraft(shown);
   };
+  const ferr = expr !== undefined ? formula?.error?.(formula.key) : undefined;
 
   return (
     <div className="field">
@@ -337,7 +372,10 @@ function NumberField({
         <label htmlFor={inputId}>{def.label}</label>
         <span className="num">
           <input
-            type="number"
+            type={formula ? 'text' : 'number'}
+            inputMode={formula ? 'decimal' : undefined}
+            className={expr !== undefined ? 'formula' : undefined}
+            title={formula ? '數字，或用專案變數的公式（例如 寬-2*壁厚）' : undefined}
             aria-label={`${def.label}數值`}
             min={def.min}
             max={def.max}
@@ -359,6 +397,12 @@ function NumberField({
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
       />
+      {expr !== undefined && (
+        <small className={ferr ? 'help error-text' : 'help formula-note'}>
+          {ferr ? `ƒ 公式有誤：${ferr}（保留上一個值 ${value}）` : `ƒ = ${value}${def.unit ?? ''}（隨變數更新；輸入數字或拖曳滑桿就解除）`}
+        </small>
+      )}
+      {err && <small className="help error-text">{err}</small>}
       {def.help && <small className="help">{def.help}</small>}
     </div>
   );
