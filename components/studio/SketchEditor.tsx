@@ -1,5 +1,6 @@
 'use client';
 
+import { importVector } from '@/lib/studio/vector-import';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   arcInfo,
@@ -1196,6 +1197,37 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     setSel(null);
   };
 
+  const importRef = useRef<HTMLInputElement>(null);
+  /** Outlines from an SVG / DXF file, centred where the view is (a lone untouched starter rectangle is replaced). */
+  const importFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      if (file.size > 20e6) throw new Error('檔案太大（上限 20 MB）');
+      const r = importVector(file.name, await file.text());
+      const pts = r.loops.flat();
+      const x0 = Math.min(...pts.map((p) => p[0])), x1 = Math.max(...pts.map((p) => p[0]));
+      const y0 = Math.min(...pts.map((p) => p[1])), y1 = Math.max(...pts.map((p) => p[1]));
+      const [cx, cy] = [Math.round(view.cx / grid) * grid, Math.round(view.cy / grid) * grid];
+      const dx = cx - (x0 + x1) / 2, dy = cy - (y0 + y1) / 2;
+      const r3 = (v: number) => Math.round(v * 1000) / 1000;
+      const moved = r.loops.map((l) => l.map((p) => movePt(p, r3(p[0] + dx), r3(p[1] + dy))));
+      const starter = draft.length === 1 && !dims.length && [rectLoop(30, 20), rectLoop(20, 20)].some((l) => JSON.stringify(l) === JSON.stringify(draft[0]));
+      const next = starter ? moved : [...draft, ...moved];
+      commit(next, dims);
+      setActive(next.length - moved.length);
+      setSel(null);
+      fit(next);
+      userMoved.current = true;
+      setWarn(
+        [`已匯入 ${moved.length} 個輪廓（${r3(x1 - x0)} × ${r3(y1 - y0)} mm）`, ...r.note, r.skipped ? `${r.skipped} 個形狀無法使用，略過` : '']
+          .filter(Boolean)
+          .join('；'),
+      );
+    } catch (e) {
+      setWarn(`匯入失敗：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
   /** Typing a point's X / Y moves it like a drag (constraints follow). */
   const editSel = (i: 0 | 1 | 2, v: number) => {
     if (!sel || !selPt || !Number.isFinite(v)) return;
@@ -1529,6 +1561,20 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
             <button type="button" className="secondary" onClick={() => addLoop(starLoop(5, 30))}>星形</button>
             <button type="button" className="secondary" onClick={() => addLoop(lLoop(30, 20, 6))}>L 形</button>
             <button type="button" className="secondary" onClick={() => { commit([...draft, []], dims); setActive(draft.length); setSel(null); }}>空白</button>
+            <button type="button" className="secondary" style={{ gridColumn: '1 / -1' }} title="讀入 SVG 或 DXF 檔的封閉輪廓（圓弧保留成圓弧邊，曲線會轉成折線）" onClick={() => importRef.current?.click()}>
+              匯入 SVG／DXF…
+            </button>
+            <input
+              ref={importRef}
+              type="file"
+              accept=".svg,.dxf,image/svg+xml"
+              hidden
+              data-testid="vector-import"
+              onChange={(e) => {
+                void importFile(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
           </div>
         </div>
 
