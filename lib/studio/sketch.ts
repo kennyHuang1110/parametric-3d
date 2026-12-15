@@ -171,7 +171,16 @@ export type Dim =
    * a and b mirror each other across the Y axis (axis 'y': left–right) or the
    * X axis ('x': top–bottom). a = b puts that point on the axis.
    */
-  | { kind: 'sym'; a: PtRef; b: PtRef; axis: 'x' | 'y' };
+  | { kind: 'sym'; a: PtRef; b: PtRef; axis: 'x' | 'y' }
+  /** a and b mirror each other across the line through an edge; a = b puts that point on the line. */
+  | { kind: 'symL'; a: PtRef; b: PtRef; line: EdgeRef }
+  /** Signed distance of a point from the line through an edge (+ = left of the edge's direction). */
+  | { kind: 'dline'; a: PtRef; line: EdgeRef; val: number }
+  /**
+   * A circle (loop whose centre is `a`) touching the line through an edge, or
+   * touching another circle `b` (from outside, or from inside when `inside`).
+   */
+  | { kind: 'tan'; a: PtRef; line?: EdgeRef; b?: PtRef; inside?: boolean };
 export type DimKind = NonNullable<Dim['kind']>;
 
 export const dimKind = (d: Dim): DimKind => d.kind ?? 'len';
@@ -204,10 +213,17 @@ export function dimPts(d: Dim, loops: Loop[]): PtRef[] {
     case 'perp':
     case 'eq':
       return [...edgePts(d.a, n(d.a.loop)), ...edgePts(d.b, n(d.b.loop))];
+    case 'symL':
+      return [...expandRef(d.a, loops), ...expandRef(d.b, loops), ...edgePts(d.line, n(d.line.loop))];
+    case 'dline':
+      return [...expandRef(d.a, loops), ...edgePts(d.line, n(d.line.loop))];
+    case 'tan':
+      return [...expandRef(d.a, loops), ...(d.line ? edgePts(d.line, n(d.line.loop)) : []), ...(d.b ? expandRef(d.b, loops) : [])];
     default:
-      return [d.a, d.b].flatMap((r) => (r.loop < 0 ? [] : r.pt === CENTER ? loops[r.loop].map((_, pt) => ({ loop: r.loop, pt })) : [r]));
+      return [...expandRef(d.a, loops), ...expandRef(d.b, loops)];
   }
 }
+const expandRef = (r: PtRef, loops: Loop[]): PtRef[] => (r.loop < 0 ? [] : r.pt === CENTER ? (loops[r.loop] ?? []).map((_, pt) => ({ loop: r.loop, pt })) : [r]);
 
 /** Where a point reference is now (origin, a loop point, or a loop's centre). */
 export function refAt(loops: Loop[], r: PtRef): [number, number] {
@@ -221,6 +237,18 @@ export function refAt(loops: Loop[], r: PtRef): [number, number] {
   }
   return [(x0 + x1) / 2, (y0 + y1) / 2];
 }
+
+/**
+ * Is this loop a circle: four corners whose radius is half the side (the
+ * circle preset, or any square rounded all the way)? Its radius is half its width.
+ */
+export function isCircle(lp: Loop | undefined): boolean {
+  if (!lp || lp.length !== 4) return false;
+  const xs = lp.map((p) => p[0]), ys = lp.map((p) => p[1]);
+  const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+  return w > 1e-6 && Math.abs(w - h) <= 0.01 * w + 1e-6 && lp.every((p) => p[2] >= w / 2 - 0.01 * w - 1e-6);
+}
+export const circleRadius = (lp: Loop) => (Math.max(...lp.map((p) => p[0])) - Math.min(...lp.map((p) => p[0]))) / 2;
 
 /** Loops a constraint ties together. */
 export const dimLoops = (d: Dim, loops: Loop[]) => [...new Set(dimPts(d, loops).map((r) => r.loop))];
@@ -254,6 +282,16 @@ export function dimValid(d: Dim, loops: Loop[]): boolean {
       return okPt(d.a) && okPt(d.b) && !same(d.a, d.b) && fin(d.val) && (d.kind !== 'dist' || d.val > 0);
     case 'sym':
       return okPt(d.a) && okPt(d.b) && d.a.loop >= 0 && d.b.loop >= 0 && (d.axis === 'x' || d.axis === 'y');
+    case 'symL':
+      return okPt(d.a) && okPt(d.b) && d.a.loop >= 0 && d.b.loop >= 0 && okEdge(d.line);
+    case 'dline':
+      return okPt(d.a) && okEdge(d.line) && fin(d.val);
+    case 'tan': {
+      const circ = (r?: PtRef) => !!r && r.pt === CENTER && isCircle(loops[r.loop]);
+      if (!circ(d.a)) return false;
+      if (d.line) return !d.b && okEdge(d.line) && d.line.loop !== d.a.loop;
+      return circ(d.b) && d.b!.loop !== d.a.loop;
+    }
     default:
       return false;
   }
@@ -276,6 +314,12 @@ export function dimKey(d: Dim): string {
     case 'perp':
     case 'eq':
       return `${d.kind === 'eq' ? 'eq' : 'dir'}:${[e(d.a), e(d.b)].sort().join('|')}`;
+    case 'symL':
+      return `symL:${[p(d.a), p(d.b)].sort().join('|')}`;
+    case 'dline':
+      return `dline:${p(d.a)}|${e(d.line)}`;
+    case 'tan':
+      return `tan:${d.line ? `${p(d.a)}|${e(d.line)}` : [p(d.a), p(d.b!)].sort().join('|')}`;
     default:
       return `${d.kind}:${[p(d.a), p(d.b)].sort().join('|')}`;
   }
@@ -405,6 +449,7 @@ function term(d: Dim, P: SketchPt[][], orient: number[]): Term | null {
 
 /** All equations of a constraint (symmetry has two: one per axis). */
 function terms(d: Dim, P: SketchPt[][], orient: number[]): Term[] {
+  if (d.kind === 'symL' || d.kind === 'dline' || d.kind === 'tan') return lineTerms(d, P);
   if (d.kind !== 'sym') {
     const t = term(d, P, orient);
     return t ? [t] : [];
@@ -416,6 +461,62 @@ function terms(d: Dim, P: SketchPt[][], orient: number[]): Term[] {
   return [
     { refs: [d.a, d.b], g: [gm, gm], f: A[m] + B[m], mm: 1 },
     { refs: [d.a, d.b], g: [[-ge[0], -ge[1]], ge], f: B[e] - A[e], mm: 1 },
+  ];
+}
+
+/**
+ * Signed distance of point p from the line a0→a1 (+ = left), with its
+ * gradient w.r.t. p, a0 and a1. null if the edge has no length.
+ */
+function lineDist(p: [number, number], a0: [number, number], a1: [number, number]) {
+  const dx = a1[0] - a0[0], dy = a1[1] - a0[1], L = Math.hypot(dx, dy);
+  if (L < 1e-9) return null;
+  const wx = p[0] - a0[0], wy = p[1] - a0[1];
+  const f = (dx * wy - dy * wx) / L;
+  // d(cross)/d(point) = (−dy, dx); d/d(a1) = (wy, −wx) − f·d/L; d/d(a0) = −(both).
+  const gp: [number, number] = [-dy / L, dx / L];
+  const g1: [number, number] = [wy / L - (f * dx) / (L * L), -wx / L - (f * dy) / (L * L)];
+  const g0: [number, number] = [-gp[0] - g1[0], -gp[1] - g1[1]];
+  return { f, gp, g0, g1, ux: dx / L, uy: dy / L, L };
+}
+
+/** Equations of the constraints measured against an edge's line, and tangency. */
+function lineTerms(d: Extract<Dim, { kind: 'symL' | 'dline' | 'tan' }>, P: SketchPt[][]): Term[] {
+  const at = (r: PtRef) => refAt(P, r);
+  if (d.kind === 'tan' && !d.line) {
+    // Circle to circle: centres r1 + r2 apart (outside) or |r1 − r2| (inside).
+    const A = at(d.a), B = at(d.b!);
+    const r1 = circleRadius(P[d.a.loop]), r2 = circleRadius(P[d.b!.loop]);
+    let dx = B[0] - A[0], dy = B[1] - A[1], D = Math.hypot(dx, dy);
+    if (D < 1e-9) { dx = 1; dy = 0; D = 1e-9; }
+    const ux = dx / Math.max(D, 1e-9), uy = dy / Math.max(D, 1e-9);
+    return [{ refs: [d.a, d.b!], g: [[-ux, -uy], [ux, uy]], f: D - (d.inside ? Math.abs(r1 - r2) : r1 + r2), mm: 1 }];
+  }
+  const line = d.line!;
+  const n = P[line.loop].length;
+  const [r0, r1] = edgePts(line, n);
+  const A0 = at(r0), A1 = at(r1);
+  if (d.kind === 'dline' || d.kind === 'tan') {
+    const q = lineDist(at(d.a), A0, A1);
+    if (!q) return [];
+    if (d.kind === 'dline') return [{ refs: [d.a, r0, r1], g: [q.gp, q.g0, q.g1], f: q.f - d.val, mm: 1 }];
+    // Tangent to the line: the centre sits one radius from it, on the side it is on now.
+    const sg = q.f >= 0 ? 1 : -1;
+    const neg = (g: [number, number]): [number, number] => [sg * g[0], sg * g[1]];
+    return [{ refs: [d.a, r0, r1], g: [neg(q.gp), neg(q.g0), neg(q.g1)], f: Math.abs(q.f) - circleRadius(P[d.a.loop]), mm: 1 }];
+  }
+  // Mirror across the line: the midpoint lies on it, and a→b crosses it at a right angle.
+  const A = at(d.a), B = at(d.b);
+  const q = lineDist([(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], A0, A1);
+  if (!q) return [];
+  const half: [number, number] = [q.gp[0] / 2, q.gp[1] / 2];
+  const bx = B[0] - A[0], by = B[1] - A[1];
+  const f2 = bx * q.ux + by * q.uy;
+  // d(f2)/d(a1) = (b − a)/L − f2·u/L ; d/d(a0) the negative.
+  const h1: [number, number] = [bx / q.L - (f2 * q.ux) / q.L, by / q.L - (f2 * q.uy) / q.L];
+  return [
+    { refs: [d.a, d.b, r0, r1], g: [half, half, q.g0, q.g1], f: q.f, mm: 1 },
+    { refs: [d.a, d.b, r0, r1], g: [[-q.ux, -q.uy], [q.ux, q.uy], [-h1[0], -h1[1]], h1], f: f2, mm: 1 },
   ];
 }
 
@@ -443,6 +544,10 @@ export function dimMeasure(d: Dim, loops: Loop[]): number | null {
       return at(d.b)[1] - at(d.a)[1];
     case 'dist':
       return Math.hypot(at(d.b)[0] - at(d.a)[0], at(d.b)[1] - at(d.a)[1]);
+    case 'dline': {
+      const [r0, r1] = edgePts(d.line, loops[d.line.loop].length);
+      return lineDist(at(d.a), at(r0), at(r1))?.f ?? null;
+    }
     default:
       return null;
   }
@@ -458,6 +563,7 @@ function valueOf(d: Dim, v: number): Partial<Dim> {
     case 'dx':
     case 'dy':
     case 'dist':
+    case 'dline':
       return { val: v } as Partial<Dim>;
     default:
       return {};
@@ -569,6 +675,24 @@ function mapDim(d: Dim, fp: MapPt, fe: MapEdge): Dim | null {
     case 'eq': {
       const a = fe(d.a), b = fe(d.b);
       return a && b && { ...d, a, b };
+    }
+    case 'symL': {
+      const a = fp(d.a), b = fp(d.b), line = fe(d.line);
+      return a && b && line && { ...d, a, b, line };
+    }
+    case 'dline': {
+      const a = d.a.loop < 0 ? d.a : fp(d.a), line = fe(d.line);
+      return a && line && { ...d, a, line };
+    }
+    case 'tan': {
+      const a = fp(d.a);
+      if (!a) return null;
+      if (d.line) {
+        const line = fe(d.line);
+        return line && { ...d, a, line };
+      }
+      const b = fp(d.b!);
+      return b && { ...d, a, b };
     }
     default: {
       // Centres (pt −1) pass through the maps unchanged except for loop renumbering.

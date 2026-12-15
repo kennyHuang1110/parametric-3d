@@ -278,6 +278,7 @@ button.link.danger { color: var(--error); }
 .sk-pt.picked { fill: #f1c40f; stroke: #fff; }
 .sk-origin { fill: none; stroke: #f1c40f; stroke-width: 2; }
 .sk-origin.on { fill: #f1c40f; }
+.sk-tan { fill: #9fd3a8; stroke: #15171b; stroke-width: 1; }
 .sk-centre { stroke: #f1c40f; stroke-width: 1.5; opacity: 0.85; } .sk-centre.on { stroke: #fff; stroke-width: 3; }
 .sk-dim { stroke: #f1c40f; stroke-width: 1; stroke-dasharray: 4 3; fill: none; opacity: 0.8; }
 .sk-dim-ext { stroke: #f1c40f; stroke-width: 0.6; stroke-dasharray: 2 3; fill: none; opacity: 0.5; }

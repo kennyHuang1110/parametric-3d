@@ -6,6 +6,7 @@ import {
   circleLoop,
   closestOnSegment,
   CENTER,
+  circleRadius,
   CONFLICT,
   dimKey,
   dimKind,
@@ -17,6 +18,7 @@ import {
   dimsAfterLoopDelete,
   dimValid,
   edgeCount,
+  isCircle,
   keepSatisfied,
   lLoop,
   linkedLoops,
@@ -62,7 +64,7 @@ type Drag =
 type Inline = { kind: 'dim'; dim: Dim; replace?: number; x: number; y: number } | { kind: 'r'; loop: number; pt: number; x: number; y: number } | null;
 /** A constraint tool waiting for clicks (pair tools remember the first pick). */
 type ToolKind = Exclude<DimKind, 'len' | 'sym'> | 'symY' | 'symX';
-type Tool = { kind: ToolKind; first?: EdgeRef | PtRef } | null;
+type Tool = { kind: ToolKind; first?: EdgeRef | PtRef; second?: PtRef } | null;
 
 const HIT = 9; // px
 const GRIDS = [0.5, 1, 2, 5, 10];
@@ -81,9 +83,12 @@ const TOOLS: { kind: ToolKind; label: string; title: string }[] = [
   { kind: 'dist', label: '距離', title: '兩點（或點到原點）的直線距離' },
   { kind: 'symY', label: '左右對稱', title: '兩個點（或輪廓中心）對 Y 軸左右對稱；同一點點兩次＝放到 Y 軸上' },
   { kind: 'symX', label: '上下對稱', title: '兩個點（或輪廓中心）對 X 軸上下對稱；同一點點兩次＝放到 X 軸上' },
+  { kind: 'symL', label: '對邊對稱', title: '先點一條邊當鏡射線，再點兩個點或輪廓中心；同一點點兩次＝放到這條邊的線上' },
+  { kind: 'dline', label: '點到邊', title: '一個點（或輪廓中心、原點）到一條邊所在直線的距離' },
+  { kind: 'tan', label: '相切', title: '先點一個圓，再點一條邊或另一個圓' },
 ];
 /** Tools that pick points (loop centres show up as pickable crosses). */
-const POINT_TOOLS: ToolKind[] = ['dx', 'dy', 'dist', 'symY', 'symX'];
+const POINT_TOOLS: ToolKind[] = ['dx', 'dy', 'dist', 'symY', 'symX', 'symL', 'dline', 'tan'];
 
 /** The value a user sees and types for a constraint (mm or °); null if it has none. */
 function shownValue(d: Dim): number | null {
@@ -95,6 +100,7 @@ function shownValue(d: Dim): number | null {
       return d.deg;
     case 'dx':
     case 'dy':
+    case 'dline':
       return Math.abs(d.val);
     case 'dist':
       return d.val;
@@ -112,6 +118,7 @@ function withValue(d: Dim, v: number): Dim {
       return { ...d, deg: round2(v) };
     case 'dx':
     case 'dy':
+    case 'dline':
       return { ...d, val: round2((Math.sign(d.val) || 1) * v) };
     case 'dist':
       return { ...d, val: round2(v) };
@@ -131,6 +138,7 @@ function measured(d: Dim, loops: Loop[]): Dim {
     case 'dx':
     case 'dy':
     case 'dist':
+    case 'dline':
       return { ...d, val: round2(m) };
     default:
       return d;
@@ -227,6 +235,15 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   };
   const setPt = (loops: Loop[], l: number, i: number, p: SketchPt) => loops.map((lp, li) => (li === l ? lp.map((q, qi) => (qi === i ? p : q)) : lp));
   const ptAt = (r: PtRef) => refAt(draft, r);
+  /** Foot of the perpendicular from p onto the line through an edge. */
+  const footOn = (p: [number, number], e: EdgeRef): [number, number] => {
+    const lp = draft[e.loop];
+    const a = lp?.[e.edge], b = lp?.[(e.edge + 1) % lp.length];
+    if (!a || !b) return p;
+    const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1;
+    const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2;
+    return [a[0] + dx * t, a[1] + dy * t];
+  };
 
   /**
    * Re-fit the other points around a moved point so constraints hold and
@@ -291,8 +308,9 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   };
   /** A loop's centre cross (picked by point tools: a circle is placed by its centre). */
   const hitCenter = (px: number, py: number): PtRef | null => {
-    for (let l = 0; l < draft.length; l++) {
-      if (draft[l].length < 3) continue;
+    // Active loop first, so a hole stacked on another picks the one being edited.
+    for (const l of [active, ...draft.map((_, i) => i).filter((i) => i !== active)]) {
+      if ((draft[l]?.length ?? 0) < 3) continue;
       const [cx, cy] = toPx(...refAt(draft, { loop: l, pt: CENTER }));
       if (Math.hypot(cx - px, cy - py) <= HIT) return { loop: l, pt: CENTER };
     }
@@ -461,6 +479,11 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
       case 'perp':
       case 'eq':
         return [{ loop: d.a.loop, pt: d.a.edge }, { loop: d.a.loop, pt: (d.a.edge + 1) % n(d.a.loop) }, { loop: d.b.loop, pt: d.b.edge }];
+      case 'symL':
+      case 'dline':
+        return lineEnds(d.line);
+      case 'tan':
+        return d.line ? lineEnds(d.line) : expand(d.a);
       case 'sym':
         // Nothing held: centring a locked-size shape on an axis means sliding all of it.
         return [];
@@ -468,8 +491,94 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
         return expand(d.a);
     }
   };
+  /** The two ends of an edge, held so the line it stands for stays put. */
+  const lineEnds = (e: EdgeRef): Pin[] => [{ loop: e.loop, pt: e.edge }, { loop: e.loop, pt: (e.edge + 1) % (draft[e.loop]?.length || 1) }];
   /** A point reference as pins: a centre holds its whole loop. */
   const expand = (r: PtRef): Pin[] => (r.loop < 0 ? [] : r.pt === CENTER ? (draft[r.loop] ?? []).map((_, pt) => ({ loop: r.loop, pt })) : [r]);
+
+  /**
+   * For a constraint between two loops: the loop that should move (and the
+   * loops tied to it, not counting ties to the fixed side), and the
+   * translation that satisfies the constraint outright. null = let the solver do it.
+   */
+  const carryShift = (d: Dim): { group: Set<number>; t: [number, number] } | null => {
+    let mover: number, fixed: number[], t: [number, number];
+    const lineOf = (e: EdgeRef) => {
+      const lp = draft[e.loop];
+      const a = lp[e.edge], b = lp[(e.edge + 1) % lp.length];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
+      // signed distance (+ = left) and the left normal
+      const sd = (p: [number, number]) => ux * (p[1] - a[1]) - uy * (p[0] - a[0]);
+      return { a, ux, uy, nx: -uy, ny: ux, sd };
+    };
+    switch (d.kind) {
+      case 'dx':
+      case 'dy':
+      case 'dist':
+      case 'sym': {
+        if (d.a.loop === d.b.loop) return null;
+        const moverIsB = d.b.loop >= 0;
+        const A = ptAt(d.a), B = ptAt(d.b);
+        let tx = 0, ty = 0;
+        if (d.kind === 'sym') {
+          // b goes to a's mirror image.
+          tx = (d.axis === 'y' ? -A[0] : A[0]) - B[0];
+          ty = (d.axis === 'x' ? -A[1] : A[1]) - B[1];
+        } else if (d.kind === 'dx') tx = d.val - (B[0] - A[0]);
+        else if (d.kind === 'dy') ty = d.val - (B[1] - A[1]);
+        else {
+          const len = Math.hypot(B[0] - A[0], B[1] - A[1]);
+          const ux = len > 1e-9 ? (B[0] - A[0]) / len : 1, uy = len > 1e-9 ? (B[1] - A[1]) / len : 0;
+          tx = A[0] + ux * d.val - B[0];
+          ty = A[1] + uy * d.val - B[1];
+        }
+        mover = moverIsB ? d.b.loop : d.a.loop;
+        fixed = [moverIsB ? d.a.loop : d.b.loop];
+        t = moverIsB ? [tx, ty] : [-tx, -ty];
+        break;
+      }
+      case 'symL': {
+        if (d.a.loop === d.b.loop) return null;
+        const q = lineOf(d.line), A = ptAt(d.a), B = ptAt(d.b);
+        const s = q.sd(A);
+        mover = d.b.loop;
+        fixed = [d.a.loop, d.line.loop];
+        t = [A[0] - 2 * s * q.nx - B[0], A[1] - 2 * s * q.ny - B[1]];
+        break;
+      }
+      case 'dline':
+      case 'tan': {
+        if (d.kind === 'dline' && d.a.loop < 0) return null;
+        if (d.kind === 'tan' && !d.line) {
+          const A = ptAt(d.a), B = ptAt(d.b!);
+          const r1 = circleRadius(draft[d.a.loop]), r2 = circleRadius(draft[d.b!.loop]);
+          const D = Math.hypot(B[0] - A[0], B[1] - A[1]);
+          const ux = D > 1e-9 ? (B[0] - A[0]) / D : 1, uy = D > 1e-9 ? (B[1] - A[1]) / D : 0;
+          const want = d.inside ? Math.abs(r1 - r2) : r1 + r2;
+          mover = d.b!.loop;
+          fixed = [d.a.loop];
+          t = [ux * (want - D), uy * (want - D)];
+          break;
+        }
+        const line = d.line!;
+        const q = lineOf(line), P = ptAt(d.a), s = q.sd(P);
+        const want = d.kind === 'dline' ? d.val : (s >= 0 ? 1 : -1) * circleRadius(draft[d.a.loop]);
+        if (d.a.loop === line.loop) return null;
+        mover = d.a.loop;
+        fixed = [line.loop];
+        t = [q.nx * (want - s), q.ny * (want - s)];
+        break;
+      }
+      default:
+        return null;
+    }
+    // Ties straight to the fixed side don't count (a hole placed left–right
+    // from the outline still moves up–down on its own).
+    const ties = dims.filter((x) => !dimLoops(x, draft).some((l) => fixed.includes(l)));
+    const group = linkedLoops(ties, draft, [mover]);
+    return fixed.some((l) => group.has(l)) ? null : { group, t };
+  };
 
   /**
    * Add (or change) a constraint and move the sketch to satisfy it. Straight
@@ -486,38 +595,10 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     const next = [...dims.filter((x, i) => i !== replace && dimKey(x) !== key), d];
     let start = draft;
     const pins = pinsFor(d);
-    // A distance to another loop (placing a hole) carries that loop along,
+    // Placing a hole (or anything on another loop) carries that loop along,
     // with whatever is already tied to it, as one rigid piece.
-    const carry =
-      (d.kind === 'dx' || d.kind === 'dy' || d.kind === 'dist' || d.kind === 'sym') && d.a.loop !== d.b.loop
-        ? (() => {
-            const mover = d.b.loop >= 0 ? d.b : d.a, fixed = mover === d.b ? d.a : d.b;
-            // Ties straight to the fixed side don't count (a hole placed left–right
-            // from the outline still moves up–down on its own).
-            const ties = dims.filter((x) => !dimLoops(x, draft).includes(fixed.loop) && !dimPts(x, draft).some((r) => r.loop === fixed.loop));
-            const group = linkedLoops(ties, draft, [mover.loop]);
-            return group.has(fixed.loop) ? null : group;
-          })()
-        : null;
-    if (carry && (d.kind === 'dx' || d.kind === 'dy' || d.kind === 'dist' || d.kind === 'sym')) {
-      const moverIsB = d.b.loop >= 0;
-      const A = ptAt(d.a), B = ptAt(d.b);
-      let tx = 0, ty = 0;
-      if (d.kind === 'sym') {
-        // b goes to a's mirror image.
-        tx = (d.axis === 'y' ? -A[0] : A[0]) - B[0];
-        ty = (d.axis === 'x' ? -A[1] : A[1]) - B[1];
-      } else if (d.kind === 'dx') tx = d.val - (B[0] - A[0]);
-      else if (d.kind === 'dy') ty = d.val - (B[1] - A[1]);
-      else {
-        const len = Math.hypot(B[0] - A[0], B[1] - A[1]);
-        const ux = len > 1e-9 ? (B[0] - A[0]) / len : 1, uy = len > 1e-9 ? (B[1] - A[1]) / len : 0;
-        tx = A[0] + ux * d.val - B[0];
-        ty = A[1] + uy * d.val - B[1];
-      }
-      if (!moverIsB) { tx = -tx; ty = -ty; }
-      start = draft.map((lp, l) => (carry.has(l) ? lp.map(([x, y, r]) => [round2(x + tx), round2(y + ty), r] as SketchPt) : lp));
-    }
+    const shift = carryShift(d);
+    if (shift) start = draft.map((lp, l) => (shift.group.has(l) ? lp.map(([x, y, r]) => [round2(x + shift.t[0]), round2(y + shift.t[1]), r] as SketchPt) : lp));
     const comp = linkedLoops(next, start, dimLoops(d, start));
     const touched = dimPts(d, start);
     const has = (l: number, p: number) => touched.some((r) => r.loop === l && r.pt === p);
@@ -597,6 +678,64 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
       later(() => editDim({ kind: 'angle', loop: h.loop, pt: h.pt, deg: 90 }, lx, ly));
       return true;
     }
+    if (k === 'symL') {
+      // Mirror line first, then the two points.
+      if (!tool.first) {
+        const e = hitEdge(px, py, true);
+        if (!e) return false;
+        setTool({ kind: k, first: { loop: e.loop, edge: e.i } });
+        return true;
+      }
+      const h = hitPoint(px, py) ?? hitCenter(px, py);
+      if (!h) return false;
+      if (!tool.second) setTool({ ...tool, second: h });
+      else {
+        applyDim({ kind: 'symL', a: tool.second, b: h, line: tool.first as EdgeRef });
+        setTool({ kind: k });
+      }
+      return true;
+    }
+    if (k === 'dline') {
+      if (!tool.first) {
+        const h = hitPoint(px, py) ?? hitCenter(px, py) ?? (hitOrigin(px, py) ? { loop: -1, pt: 0 } : null);
+        if (!h) return false;
+        setTool({ kind: k, first: h });
+        return true;
+      }
+      const e = hitEdge(px, py, true);
+      if (!e) return false;
+      const a = tool.first as PtRef;
+      const [fx, fy] = toPx(...footOn(ptAt(a), { loop: e.loop, edge: e.i }));
+      const [ax, ay] = toPx(...ptAt(a));
+      later(() => editDim({ kind: 'dline', a, line: { loop: e.loop, edge: e.i }, val: 1 }, (ax + fx) / 2, (ay + fy) / 2));
+      setTool({ kind: k });
+      return true;
+    }
+    if (k === 'tan') {
+      // A circle is picked by its centre cross or its outline.
+      const c = hitCenter(px, py);
+      const e = c ? null : hitEdge(px, py, true);
+      const circ = c ?? (e && isCircle(draft[e.loop]) ? { loop: e.loop, pt: CENTER } : null);
+      if (!tool.first) {
+        if (!circ || !isCircle(draft[circ.loop])) {
+          if (c || e) setWarn('相切要先點一個圓（「圓」預設，或四個角圓角都是半邊長的正方形）。');
+          return !!(c || e);
+        }
+        setTool({ kind: k, first: circ });
+        return true;
+      }
+      const a = tool.first as PtRef;
+      if (circ && isCircle(draft[circ.loop])) {
+        if (circ.loop === a.loop) return true;
+        const A = ptAt(a), B = ptAt(circ);
+        const r1 = circleRadius(draft[a.loop]), r2 = circleRadius(draft[circ.loop]);
+        // Inside when one centre already sits within the other circle.
+        applyDim({ kind: 'tan', a, b: circ, inside: Math.hypot(B[0] - A[0], B[1] - A[1]) < Math.max(r1, r2) });
+      } else if (e) applyDim({ kind: 'tan', a, line: { loop: e.loop, edge: e.i } });
+      else return false;
+      setTool({ kind: k });
+      return true;
+    }
     const sym = k === 'symY' || k === 'symX';
     const h: PtRef | null = hitPoint(px, py) ?? hitCenter(px, py) ?? (!sym && hitOrigin(px, py) ? { loop: -1, pt: 0 } : null);
     if (!h) return false;
@@ -653,6 +792,13 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
         return `${ptName(d.a)}→${ptName(d.b)} 上下`;
       case 'dist':
         return `${ptName(d.a)}→${ptName(d.b)} 距離`;
+      case 'symL':
+        if (d.a.loop === d.b.loop && d.a.pt === d.b.pt) return `${ptName(d.a)} 在 ${edgeName(d.line)} 的線上`;
+        return `${ptName(d.a)} 和 ${ptName(d.b)} 對 ${edgeName(d.line)} 對稱`;
+      case 'dline':
+        return `${ptName(d.a)} 到 ${edgeName(d.line)} 距離`;
+      case 'tan':
+        return `${loopName(d.a.loop)}圓 和 ${d.line ? edgeName(d.line) : `${loopName(d.b!.loop)}圓`} ${d.inside ? '內切' : '相切'}`;
       case 'sym': {
         const ax = d.axis === 'y' ? 'Y' : 'X';
         if (d.a.loop === d.b.loop && d.a.pt === d.b.pt) return `${ptName(d.a)} 在 ${ax} 軸上`;
@@ -737,20 +883,32 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
       return a.i - b.i;
     });
   const pickEdge = tool?.first && 'edge' in tool.first ? tool.first : null;
-  const pickPt = tool?.first && 'pt' in tool.first ? tool.first : null;
+  /** Points already picked by the tool (highlighted until it applies). */
+  const picked = (l: number, pt: number) => [tool?.first, tool?.second].some((r) => !!r && 'pt' in r && r.loop === l && r.pt === pt);
   const toolHint = (() => {
     if (!tool) return '';
     const t = TOOLS.find((x) => x.kind === tool.kind)!;
     if (tool.kind === 'h' || tool.kind === 'v') return `${t.label}：點一條邊`;
     if (tool.kind === 'par' || tool.kind === 'perp' || tool.kind === 'eq') return `${t.label}：點${tool.first ? '第二' : '第一'}條邊`;
     if (tool.kind === 'angle') return '角度：點一個角';
+    if (tool.kind === 'symL') return `對邊對稱：${!tool.first ? '點一條邊當鏡射線' : !tool.second ? '點第一個點或輪廓中心' : '點第二個點（同一個點＝放到線上）'}`;
+    if (tool.kind === 'dline') return `點到邊：${tool.first ? '點一條邊' : '點一個點、輪廓中心（＋）或原點'}`;
+    if (tool.kind === 'tan') return `相切：${tool.first ? '點一條邊或另一個圓' : '點一個圓（點圓周或圓心）'}`;
     if (tool.kind === 'symY' || tool.kind === 'symX') return `${t.label}：點${tool.first ? '第二' : '第一'}個點或輪廓中心（同一個點兩次＝放到${tool.kind === 'symY' ? ' Y' : ' X'} 軸上）`;
     return `${t.label}：點${tool.first ? '第二' : '第一'}個點、輪廓中心（＋）或原點`;
   })();
 
   const addLoop = (l: Loop) => {
     const [cx, cy] = [round2(Math.round(view.cx / grid) * grid), round2(Math.round(view.cy / grid) * grid)];
-    const moved = l.map(([x, y, r]) => [round2(x + cx), round2(y + cy), r] as SketchPt);
+    let moved = l.map(([x, y, r]) => [round2(x + cx), round2(y + cy), r] as SketchPt);
+    // Don't stack it on another loop's centre (two holes in one spot can't be told apart).
+    const w = Math.max(...l.map((p) => p[0])) - Math.min(...l.map((p) => p[0]));
+    for (let k = 0; k < 20; k++) {
+      const [mx, my] = refAt([moved], { loop: 0, pt: CENTER });
+      if (!draft.some((lp, i) => lp.length >= 3 && Math.hypot(...(refAt(draft, { loop: i, pt: CENTER }).map((v, j) => v - [mx, my][j]) as [number, number])) < 0.5)) break;
+      const step = round2(Math.ceil((w + 2) / grid) * grid);
+      moved = moved.map(([x, y, r]) => [round2(x + step), y, r] as SketchPt);
+    }
     const next = [...draft, moved];
     commit(next, dims);
     setActive(next.length - 1);
@@ -799,7 +957,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
               旋轉軸
             </text>
           )}
-          {tool && (tool.kind === 'dx' || tool.kind === 'dy' || tool.kind === 'dist') && <circle cx={ox} cy={oy} r={5} className={pickPt?.loop === -1 ? 'sk-origin on' : 'sk-origin'} />}
+          {tool && (tool.kind === 'dx' || tool.kind === 'dy' || tool.kind === 'dist' || (tool.kind === 'dline' && !tool.first)) && <circle cx={ox} cy={oy} r={5} className={picked(-1, 0) ? 'sk-origin on' : 'sk-origin'} />}
           {refs.map((r, i) => (
             <path key={`ref${i}`} d={path(r)} className="sk-ref" />
           ))}
@@ -855,10 +1013,10 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
                 // Radius label outside the corner (the angle label sits inside).
                 const [rx, ry] = lp.length >= 3 ? cornerLabel(li, i, -18) : [x + 8, y + 16];
                 const on = sel?.loop === li && sel.pt === i;
-                const picked = pickPt?.loop === li && pickPt.pt === i;
+                const isPicked = picked(li, i);
                 return (
                   <g key={i}>
-                    <circle cx={x} cy={y} r={on ? 6 : 4.5} className={on ? 'sk-pt on' : picked ? 'sk-pt picked' : 'sk-pt'} />
+                    <circle cx={x} cy={y} r={on ? 6 : 4.5} className={on ? 'sk-pt on' : isPicked ? 'sk-pt picked' : 'sk-pt'} />
                     {li === active && !tool && (p[2] > 0 || on) && (
                       <text x={rx} y={ry} className="sk-r" onPointerDown={stop} onClick={() => setInline({ kind: 'r', loop: li, pt: i, x: rx, y: ry })}>
                         {p[2] > 0 ? `R${p[2]}` : 'R…'}
@@ -891,10 +1049,10 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
           {/* Loop centres: pickable while a point tool is on, and wherever a constraint uses one. */}
           {draft.map((lp, l) => {
             if (lp.length < 3) return null;
-            const used = dims.some((d) => 'a' in d && [d.a, d.b].some((r) => 'pt' in r && r.loop === l && r.pt === CENTER));
+            const used = dims.some((d) => 'a' in d && [d.a, 'b' in d ? d.b : undefined].some((r) => r && 'pt' in r && r.loop === l && r.pt === CENTER));
             if (!used && !(tool && POINT_TOOLS.includes(tool.kind))) return null;
             const [cx, cy] = toPx(...refAt(draft, { loop: l, pt: CENTER }));
-            const on = pickPt?.loop === l && pickPt.pt === CENTER;
+            const on = picked(l, CENTER);
             return <path key={`c${l}`} d={`M${cx - 6} ${cy}H${cx + 6}M${cx} ${cy - 6}V${cy + 6}`} className={on ? 'sk-centre on' : 'sk-centre'} />;
           })}
           {/* Symmetry: a dotted line between the pair, marked at its middle. */}
@@ -907,6 +1065,63 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
                 {!one && <path d={`M${ax} ${ay}L${bx} ${by}`} className="sk-dim-ext" />}
                 <text x={(ax + bx) / 2} y={(ay + by) / 2 - 6} className="sk-mark">
                   {one ? `在${d.axis === 'y' ? ' Y' : ' X'} 軸` : d.axis === 'y' ? '⇆ 對稱' : '⇅ 對稱'}
+                </text>
+              </g>
+            );
+          })}
+          {/* Against an edge's line: mirror pairs, point-to-line distances, tangency. */}
+          {dims.map((d, di) => {
+            if ((d.kind !== 'symL' && d.kind !== 'dline' && d.kind !== 'tan') || !dimValid(d, draft)) return null;
+            if (d.kind === 'symL') {
+              const [ax, ay] = toPx(...ptAt(d.a)), [bx, by] = toPx(...ptAt(d.b));
+              const one = d.a.loop === d.b.loop && d.a.pt === d.b.pt;
+              return (
+                <g key={`syml${di}`}>
+                  {!one && <path d={`M${ax} ${ay}L${bx} ${by}`} className="sk-dim-ext" />}
+                  <text x={(ax + bx) / 2} y={(ay + by) / 2 - 6} className="sk-mark">
+                    {one ? '在邊線上' : '⇋ 對稱'}
+                  </text>
+                </g>
+              );
+            }
+            if (d.kind === 'dline') {
+              const P = ptAt(d.a), F = footOn(P, d.line);
+              const [ax, ay] = toPx(...P), [fx, fy] = toPx(...F);
+              const lx = Math.max(24, Math.min(size.w - 24, (ax + fx) / 2 + 10)), ly = Math.max(14, Math.min(size.h - 6, (ay + fy) / 2 - 4));
+              // Past the edge's end, draw the line out to the foot.
+              const lp = draft[d.line.loop];
+              const e0 = lp[d.line.edge], e1 = lp[(d.line.edge + 1) % lp.length];
+              const near = Math.hypot(F[0] - e0[0], F[1] - e0[1]) < Math.hypot(F[0] - e1[0], F[1] - e1[1]) ? e0 : e1;
+              const [nx, ny] = toPx(near[0], near[1]);
+              return (
+                <g key={`dl${di}`}>
+                  <path d={`M${ax} ${ay}L${fx} ${fy}`} className="sk-dim" />
+                  <path d={`M${nx} ${ny}L${fx} ${fy}`} className="sk-dim-ext" />
+                  <text x={lx} y={ly} className="sk-len locked" onPointerDown={stop} onClick={() => editDim(d, lx, ly)}>
+                    ⊥{fmtLen(Math.abs(d.val))}
+                  </text>
+                </g>
+              );
+            }
+            // Tangency: mark the touching point.
+            const A = ptAt(d.a), r1 = circleRadius(draft[d.a.loop]);
+            let T: [number, number];
+            if (d.line) {
+              const F = footOn(A, d.line);
+              T = F;
+            } else {
+              const B = ptAt(d.b!), D = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1;
+              const ux = (B[0] - A[0]) / D, uy = (B[1] - A[1]) / D;
+              const r2 = circleRadius(draft[d.b!.loop]);
+              // Outside: r1 along A→B. Inside: on the big circle, on the small one's side.
+              T = !d.inside || r1 >= r2 ? [A[0] + ux * r1, A[1] + uy * r1] : [B[0] - ux * r2, B[1] - uy * r2];
+            }
+            const [tx, ty] = toPx(...T);
+            return (
+              <g key={`tan${di}`}>
+                <circle cx={tx} cy={ty} r={3} className="sk-tan" />
+                <text x={tx} y={ty - 7} className="sk-mark">
+                  {d.inside ? '內切' : '相切'}
                 </text>
               </g>
             );
