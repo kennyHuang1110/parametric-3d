@@ -45,6 +45,17 @@ export type Pattern =
   | { kind: 'linear'; n: number; step: Vec3 }
   | { kind: 'circular'; n: number; angle: number; center: [number, number] };
 
+/** Hollow to a wall (0 = solid) and round / chamfer the top and bottom edges. */
+export interface Finish {
+  shell: number;
+  open: 'none' | 'top' | 'bottom';
+  edge: 'none' | 'round' | 'chamfer';
+  edgeSize: number;
+  edgeWhere: 'top' | 'bottom' | 'both';
+}
+
+export const NO_FINISH: Finish = { shell: 0, open: 'none', edge: 'none', edgeSize: 1, edgeWhere: 'top' };
+
 export interface Body {
   id: string;
   name: string;
@@ -60,6 +71,8 @@ export interface Body {
   pattern: Pattern;
   /** Also add a mirror image across this plane through the origin. */
   mirror: 'none' | 'x' | 'y' | 'z';
+  /** Missing in projects saved before it existed. */
+  finish?: Finish;
 }
 
 export interface Project {
@@ -124,6 +137,7 @@ export function makeBody(kind: ShapeKind, existing: Body[], patch: Partial<Body>
     scale: [1, 1, 1],
     pattern: { kind: 'none' },
     mirror: 'none',
+    finish: { ...NO_FINISH },
     ...patch,
   };
 }
@@ -153,6 +167,7 @@ export function normalizeProject(x: unknown): Project | null {
       scale: vec(b.scale, [1, 1, 1]),
       pattern: cleanPattern(b.pattern),
       mirror: ['none', 'x', 'y', 'z'].includes(b.mirror) ? b.mirror : 'none',
+      finish: cleanFinish(b.finish),
     });
   }
   return { version: 1, bodies };
@@ -162,6 +177,18 @@ export function normalizeProject(x: unknown): Project | null {
 const own = (o: object, k: unknown): boolean => typeof k === 'string' && Object.hasOwn(o, k);
 const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const vec = (v: unknown, d: Vec3): Vec3 => (Array.isArray(v) && v.length === 3 && v.every(fin) ? (v as Vec3) : d);
+
+function cleanFinish(f: unknown): Finish {
+  const q = (f ?? {}) as Record<string, unknown>;
+  const pick = <T extends string>(v: unknown, ok: readonly T[], d: T): T => (ok.includes(v as T) ? (v as T) : d);
+  return {
+    shell: fin(q.shell) ? Math.min(50, Math.max(0, q.shell)) : 0,
+    open: pick(q.open, ['none', 'top', 'bottom'], 'none'),
+    edge: pick(q.edge, ['none', 'round', 'chamfer'], 'none'),
+    edgeSize: fin(q.edgeSize) ? Math.min(100, Math.max(0.1, q.edgeSize)) : 1,
+    edgeWhere: pick(q.edgeWhere, ['top', 'bottom', 'both'], 'top'),
+  };
+}
 
 /** Copies: every field checked (a missing step or centre would break the build), counts kept sane. */
 function cleanPattern(p: unknown): Pattern {

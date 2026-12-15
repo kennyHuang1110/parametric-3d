@@ -18,6 +18,9 @@ import { rectLoop } from '@/lib/studio/sketch';
 import SketchEditor from './SketchEditor';
 import {
   COPY_SCHEMA,
+  FINISH_SCHEMA,
+  finishValues,
+  withFinishValue,
   copyValues,
   PLACE_SCHEMA,
   placeValues,
@@ -526,6 +529,12 @@ function Inspector({ body, onDrop, onSketch }: { body: Body; onDrop: () => void;
           onChange={(k, v) => s.update(id, withPlaceValue(body, k, Number(v)), `place:${k}`)}
         />
       </fieldset>
+      {shape.kind !== 'mesh' && shape.kind !== 'template' && (
+        <fieldset className="param-group">
+          <legend>抽殼與邊緣</legend>
+          <ParamPanel idPrefix="finish-" schema={FINISH_SCHEMA} values={finishValues(body)} onChange={(k, v) => s.update(id, withFinishValue(body, k, v), `finish:${k}`)} />
+        </fieldset>
+      )}
       <ParamPanel idPrefix="copy-" schema={COPY_SCHEMA} values={copyValues(body)} onChange={(k, v) => s.update(id, withCopyValue(body, k, v), `copy:${k}`)} />
 
       <div className="sidebar-actions">

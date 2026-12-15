@@ -3,7 +3,7 @@
  * (number fields, sliders, selects, the model-file field).
  */
 import { p, type ParamSchema, type Values } from '../template';
-import type { Body, Pattern, Shape, ShapeKind, Vec3 } from './types';
+import { NO_FINISH, type Body, type Finish, type Pattern, type Shape, type ShapeKind, type Vec3 } from './types';
 
 const len = (label: string, def: number, min = 0.2, max = 320) => p.number({ label, unit: 'mm', min, max, step: 0.5, default: def });
 
@@ -156,4 +156,46 @@ export function withCopyValue(b: Body, key: string, value: unknown): Partial<Bod
         ? { kind: 'circular', n, angle: Number(v.angle), center: [Number(v.cx), Number(v.cy)] }
         : { kind: 'none' };
   return { pattern };
+}
+
+/* ---------- Shell & edges ---------- */
+
+export const FINISH_SCHEMA: ParamSchema = {
+  shell: p.number({ label: '抽殼壁厚', unit: 'mm', min: 0, max: 50, step: 0.2, default: 0, help: '0 = 實心。大於 0 就把裡面挖空，只留這個厚度的殼。' }),
+  open: p.select({
+    label: '開口', default: 'none',
+    options: [
+      { value: 'none', label: '全封閉' },
+      { value: 'top', label: '頂面開口（杯子、盒子）' },
+      { value: 'bottom', label: '底面開口（蓋子）' },
+    ],
+    visibleIf: (v) => Number(v.shell) > 0,
+  }),
+  edge: p.select({
+    label: '邊緣', default: 'none',
+    options: [
+      { value: 'none', label: '直角' },
+      { value: 'round', label: '圓角' },
+      { value: 'chamfer', label: '倒角（45°）' },
+    ],
+    help: '上下兩圈邊。只用在直的擠出：方塊、圓柱、文字、沒有斜度或扭轉的草圖。',
+  }),
+  edgeSize: p.number({ label: '圓角／倒角大小', unit: 'mm', min: 0.1, max: 100, step: 0.1, default: 1, visibleIf: (v) => v.edge !== 'none' }),
+  edgeWhere: p.select({
+    label: '哪一圈', default: 'top',
+    options: [
+      { value: 'top', label: '頂面' },
+      { value: 'bottom', label: '底面（貼床那面倒角可防象腳）' },
+      { value: 'both', label: '上下都要' },
+    ],
+    visibleIf: (v) => v.edge !== 'none',
+  }),
+};
+
+export function finishValues(b: Body): Values {
+  return { ...(b.finish ?? NO_FINISH) } as unknown as Values;
+}
+
+export function withFinishValue(b: Body, key: string, value: unknown): Partial<Body> {
+  return { finish: { ...(b.finish ?? NO_FINISH), [key]: value } as Finish };
 }

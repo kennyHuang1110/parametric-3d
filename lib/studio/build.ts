@@ -10,6 +10,7 @@ import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import type { RawMesh, TextOptions, Values } from '../template';
 import { repairMesh } from '../mesh-repair';
 import { sketchSection } from './sketch';
+import { finishActive, finishedSolid } from './finish';
 import type { Body, Project, Shape } from './types';
 
 export interface SceneDeps {
@@ -54,7 +55,11 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
     }
     let local: Manifold;
     try {
-      local = shapeSolid(b.shape, deps);
+      if (finishActive(b.finish)) {
+        const r = finishedSolid(b.shape, b.finish, deps, () => shapeSolid(b.shape, deps));
+        local = r.solid;
+        if (r.note) out.notes.push(`「${b.name}」：${r.note}`);
+      } else local = shapeSolid(b.shape, deps);
     } catch (e) {
       out.notes.push(`「${b.name}」：${e instanceof Error ? e.message : String(e)}`);
       continue;
