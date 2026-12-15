@@ -265,6 +265,7 @@ button.link.danger { color: var(--error); }
 .studio.sketching .hud { left: calc(62% + 12px); z-index: 6; }
 .sk-len:hover, .sk-r:hover { fill: #fff; text-decoration: underline; }
 .sk-len.locked { fill: #f1c40f; font-weight: 600; }
+.sk-r.locked { font-weight: 600; }
 .sk-inline { position: absolute; width: 72px; padding: 2px 4px; font-size: 13px; z-index: 2; }
 .sketch-dims { list-style: none; margin: 0; padding: 0; }
 .sketch-dims li { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; font-size: 13px; }
@@ -279,6 +280,7 @@ button.link.danger { color: var(--error); }
 .sk-origin { fill: none; stroke: #f1c40f; stroke-width: 2; }
 .sk-origin.on { fill: #f1c40f; }
 .sk-tan { fill: #9fd3a8; stroke: #15171b; stroke-width: 1; }
+.sk-tan.ring { fill: none; stroke: #9fd3a8; stroke-width: 1.5; }
 .sk-apex { fill: #1b1d22; stroke: #f1c40f; stroke-width: 1.5; cursor: grab; }
 .sk-loop .sk-pt.fixed, .sk-loop:not(.active) .sk-pt.fixed { stroke: #5cc98a; }
 .sk-pt.fixed.on { fill: #5cc98a; }

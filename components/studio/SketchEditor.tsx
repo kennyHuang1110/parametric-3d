@@ -5,7 +5,6 @@ import {
   arcInfo,
   arcPoints,
   axisEdges,
-  bulgeForRadius,
   bulgeOf,
   freedom,
   mirrorJoin,
@@ -28,6 +27,7 @@ import {
   dimsAfterLoopDelete,
   dimValid,
   edgeCount,
+  edgeLength,
   isCircle,
   keepSatisfied,
   lLoop,
@@ -101,7 +101,7 @@ const TOOLS: { kind: ToolKind; label: string; title: string }[] = [
   { kind: 'symX', label: '上下對稱', title: '兩個點（或輪廓中心）對 X 軸上下對稱；同一點點兩次＝放到 X 軸上' },
   { kind: 'symL', label: '對邊對稱', title: '先點一條邊當鏡射線，再點兩個點或輪廓中心；同一點點兩次＝放到這條邊的線上' },
   { kind: 'dline', label: '點到邊', title: '一個點（或輪廓中心、原點）到一條邊所在直線的距離' },
-  { kind: 'tan', label: '相切', title: '先點一個圓，再點一條邊或另一個圓' },
+  { kind: 'tan', label: '相切', title: '圓和一條邊或另一個圓相切；或一段圓弧和相鄰的邊（直線或圓弧）相切' },
 ];
 /** Tools that pick points (loop centres show up as pickable crosses). */
 const POINT_TOOLS: ToolKind[] = ['dx', 'dy', 'dist', 'symY', 'symX', 'symL', 'dline', 'tan'];
@@ -120,6 +120,8 @@ function shownValue(d: Dim): number | null {
       return Math.abs(d.val);
     case 'dist':
       return d.val;
+    case 'arcR':
+      return d.r;
     default:
       return null;
   }
@@ -138,6 +140,8 @@ function withValue(d: Dim, v: number): Dim {
       return { ...d, val: round2((Math.sign(d.val) || 1) * v) };
     case 'dist':
       return { ...d, val: round2(v) };
+    case 'arcR':
+      return { ...d, r: round2(v) };
     default:
       return d;
   }
@@ -156,6 +160,8 @@ function measured(d: Dim, loops: Loop[]): Dim {
     case 'dist':
     case 'dline':
       return { ...d, val: round2(m) };
+    case 'arcR':
+      return { ...d, r: round2(m) };
     default:
       return d;
   }
@@ -262,10 +268,10 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   const withBulge = (p: SketchPt, b: number): SketchPt => (b ? [p[0], p[1], p[2], b] : [p[0], p[1], p[2]]);
   const setPt = (loops: Loop[], l: number, i: number, p: SketchPt) => loops.map((lp, li) => (li === l ? lp.map((q, qi) => (qi === i ? p : q)) : lp));
   const ptAt = (r: PtRef) => refAt(draft, r);
-  /** Foot of the perpendicular from p onto the line through an edge. */
-  const footOn = (p: [number, number], e: EdgeRef): [number, number] => {
-    const lp = draft[e.loop];
-    const a = lp?.[e.edge], b = lp?.[(e.edge + 1) % lp.length];
+  /** Foot of the perpendicular from p onto the line through an edge (or through two points). */
+  const footOn = (p: [number, number], e: EdgeRef | [PtRef, PtRef]): [number, number] => {
+    const lp = Array.isArray(e) ? null : draft[e.loop];
+    const a = Array.isArray(e) ? ptAt(e[0]) : lp?.[e.edge], b = Array.isArray(e) ? ptAt(e[1]) : lp?.[(e.edge + 1) % lp.length];
     if (!a || !b) return p;
     const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1;
     const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2;
@@ -556,8 +562,13 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
       case 'eq':
         return [{ loop: d.a.loop, pt: d.a.edge }, { loop: d.a.loop, pt: (d.a.edge + 1) % n(d.a.loop) }, { loop: d.b.loop, pt: d.b.edge }];
       case 'symL':
+        return d.thru ? d.thru.flatMap(expand) : lineEnds(d.line!);
       case 'dline':
         return lineEnds(d.line);
+      case 'arcR':
+        return [{ loop: d.loop, pt: d.edge }];
+      case 'tanE':
+        return lineEnds(d);
       case 'tan':
         return d.line ? lineEnds(d.line) : expand(d.a);
       case 'sym':
@@ -579,9 +590,9 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
    */
   const carryShift = (d: Dim): { group: Set<number>; t: [number, number] } | null => {
     let mover: number, fixed: number[], t: [number, number];
-    const lineOf = (e: EdgeRef) => {
-      const lp = draft[e.loop];
-      const a = lp[e.edge], b = lp[(e.edge + 1) % lp.length];
+    const lineOf = (e: EdgeRef | [PtRef, PtRef]) => {
+      const lp = Array.isArray(e) ? [] : draft[e.loop];
+      const a = Array.isArray(e) ? ptAt(e[0]) : lp[e.edge], b = Array.isArray(e) ? ptAt(e[1]) : lp[(e.edge + 1) % lp.length];
       const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
       const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
       // signed distance (+ = left) and the left normal
@@ -616,10 +627,10 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
       }
       case 'symL': {
         if (d.a.loop === d.b.loop) return null;
-        const q = lineOf(d.line), A = ptAt(d.a), B = ptAt(d.b);
+        const q = lineOf(d.thru ?? d.line!), A = ptAt(d.a), B = ptAt(d.b);
         const s = q.sd(A);
         mover = d.b.loop;
-        fixed = [d.a.loop, d.line.loop];
+        fixed = [d.a.loop, ...(d.thru ? d.thru.map((r) => r.loop) : [d.line!.loop])];
         t = [A[0] - 2 * s * q.nx - B[0], A[1] - 2 * s * q.ny - B[1]];
         break;
       }
@@ -681,7 +692,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     const ax = axisEdges(start).filter((e) => comp.has(e.loop));
     // Only constraints that turn edges may let straight edges go; a length that
     // can't fit a rectangle is a conflict, not a reason to make a trapezoid.
-    const turns = d.kind === 'angle' || d.kind === 'par' || d.kind === 'perp' || d.kind === 'h' || d.kind === 'v';
+    const turns = d.kind === 'angle' || d.kind === 'par' || d.kind === 'perp' || d.kind === 'h' || d.kind === 'v' || d.kind === 'tanE';
     const tiers = turns ? [ax, ax.filter((e) => !(has(e.loop, e.a) && has(e.loop, e.b))), ax.filter((e) => !has(e.loop, e.a) && !has(e.loop, e.b))] : [ax];
     for (const t of tiers) {
       const r = solveSketch(start, next, pins, t);
@@ -716,23 +727,25 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     setInline(null);
     if (!it || !Number.isFinite(v)) return;
     if (it.kind === 'dim') applyDim(withValue(it.dim, v), it.replace);
-    else if (it.kind === 'arcR') setArcRadius(it.loop, it.edge, v);
+    else if (it.kind === 'arcR') lockArcRadius(it.loop, it.edge, v);
     else setRadius(it.loop, it.pt, v);
   };
 
-  /** Give an arc edge radius R, keeping its side and whether it is the long or short way round. */
-  const setArcRadius = (l: number, edge: number, R: number) => {
-    const lp = draft[l];
-    const a = lp?.[edge], b = lp?.[(edge + 1) % lp.length];
-    if (!a || !b) return;
-    const c = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const nb = bulgeForRadius(c, R, bulgeOf(a), Math.abs(bulgeOf(a)) > 1);
-    if (nb === null) {
+  /**
+   * Lock an arc edge's radius: it keeps its side and whether it goes the long
+   * or short way round, and drags keep the radius (a chord too long for it
+   * shrinks, if the rest of the sketch lets it).
+   */
+  const lockArcRadius = (l: number, edge: number, R: number) => {
+    const c = edgeLength(draft[l] ?? [], edge);
+    // Typing a radius never resizes the sketch around the arc: too small is an error.
+    if (!(R >= c / 2 - 1e-6)) {
       setWarn(`半徑至少要是弦長的一半（${fmtLen(c / 2)} mm）。`);
       return;
     }
-    const next = setPt(draft, l, edge, withBulge(a, Math.round(nb * 1e4) / 1e4));
-    commit(next, keepSatisfied(dims, next), `arcR:${l}:${edge}`);
+    const d: Dim = { kind: 'arcR', loop: l, edge, r: round2(R) };
+    const i = dims.findIndex((x) => dimKey(x) === dimKey(d));
+    applyDim(d, i >= 0 ? i : undefined);
   };
 
   /* ---------- Mirroring ---------- */
@@ -750,10 +763,17 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
       case 'eq':
         return [d.a, d.b];
       case 'symL':
+        return d.line ? [d.line] : [];
       case 'dline':
         return [d.line];
       case 'tan':
         return d.line ? [d.line] : [];
+      case 'arcR':
+        return [d];
+      case 'tanE': {
+        const n = draft[d.loop]?.length ?? 1;
+        return [d, { loop: d.loop, edge: d.end === 'start' ? (d.edge + n - 1) % n : (d.edge + 1) % n }];
+      }
       default:
         return [];
     }
@@ -768,14 +788,19 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
   const mirrorActive = (m: Mirror, line?: EdgeRef) => {
     const lp = draft[active];
     if (!lp || lp.length < 2) return;
-    const tie = (a: PtRef, b: PtRef): Dim => (line ? { kind: 'symL', a, b, line } : { kind: 'sym', a, b, axis: 'axis' in m ? m.axis : 'y' });
-    const joined = !line ? mirrorJoin(lp, m) : null;
+    const k = lp.length - 1;
+    // Mirrored about its own closing edge: that edge goes away, so the line is held by its two ends instead.
+    const thru: [PtRef, PtRef] | null = line && line.loop === active && line.edge === k ? [{ loop: active, pt: 0 }, { loop: active, pt: k }] : null;
+    const tie = (a: PtRef, b: PtRef): Dim =>
+      thru ? { kind: 'symL', a, b, thru } : line ? { kind: 'symL', a, b, line } : { kind: 'sym', a, b, axis: 'axis' in m ? m.axis : 'y' };
+    const joined = mirrorJoin(lp, m);
     if (joined) {
       const next = draft.map((l, i) => (i === active ? joined.loop : l));
       // The old closing edge (on the line) is gone; constraints on it go too.
-      const k = lp.length - 1;
       const kept = dims.filter((d) => !edgesOf(d).some((e) => e.loop === active && e.edge === k));
-      const ties = [...joined.pairs.map(([a, b]) => tie({ loop: active, pt: a }, { loop: active, pt: b })), ...joined.onLine.map((i) => tie({ loop: active, pt: i }, { loop: active, pt: i }))];
+      // The ends define the line themselves when it's held by them.
+      const onLine = thru ? [] : joined.onLine;
+      const ties = [...joined.pairs.map(([a, b]) => tie({ loop: active, pt: a }, { loop: active, pt: b })), ...onLine.map((i) => tie({ loop: active, pt: i }, { loop: active, pt: i }))];
       commit(next, [...keepSatisfied(kept, next), ...ties], 'mirror');
       setWarn(null);
       return;
@@ -889,11 +914,37 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
       const e = c ? null : hitEdge(px, py, true);
       const circ = c ?? (e && isCircle(draft[e.loop]) ? { loop: e.loop, pt: CENTER } : null);
       if (!tool.first) {
-        if (!circ || !isCircle(draft[circ.loop])) {
-          if (c || e) setWarn('相切要先點一個圓（「圓」預設，或四個角圓角都是半邊長的正方形）。');
-          return !!(c || e);
+        if (circ && isCircle(draft[circ.loop])) setTool({ kind: k, first: circ });
+        else if (e) {
+          setActive(e.loop);
+          setTool({ kind: k, first: { loop: e.loop, edge: e.i } });
+        } else return !!c;
+        return true;
+      }
+      if ('edge' in tool.first) {
+        const f = tool.first;
+        // Edge first: then a circle (circle touching the edge's line) or a neighbouring edge (arc tangency).
+        if (circ && isCircle(draft[circ.loop]) && circ.loop !== f.loop) {
+          applyDim({ kind: 'tan', a: circ, line: f });
+          setTool({ kind: k });
+          return true;
         }
-        setTool({ kind: k, first: circ });
+        if (!e) return false;
+        const g: EdgeRef = { loop: e.loop, edge: e.i };
+        if (g.loop === f.loop && g.edge === f.edge) return true;
+        const lp = draft[f.loop], n = lp.length;
+        if (g.loop !== f.loop || n < 3 || (g.edge !== (f.edge + 1) % n && f.edge !== (g.edge + 1) % n)) {
+          setWarn('圓弧相切要點相鄰的兩條邊（共用一個點），或一條邊和一個圓。');
+          return true;
+        }
+        // The arc is the one that bends to fit: the picked arc, else the first edge (it becomes one).
+        const arcE = bulgeOf(lp[f.edge]) ? f : bulgeOf(lp[g.edge]) ? g : f;
+        const other = arcE === f ? g : f;
+        const d: Dim = { kind: 'tanE', loop: f.loop, edge: arcE.edge, end: other.edge === (arcE.edge + 1) % n ? 'end' : 'start' };
+        // The same joint seen from the other arc is the same tangency.
+        const twin = dims.findIndex((x) => x.kind === 'tanE' && x.loop === f.loop && x.edge === other.edge && x.end === (d.end === 'end' ? 'start' : 'end'));
+        applyDim(d, twin >= 0 ? twin : undefined);
+        setTool({ kind: k });
         return true;
       }
       const a = tool.first as PtRef;
@@ -964,9 +1015,18 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
         return `${ptName(d.a)}→${ptName(d.b)} 上下`;
       case 'dist':
         return `${ptName(d.a)}→${ptName(d.b)} 距離`;
-      case 'symL':
-        if (d.a.loop === d.b.loop && d.a.pt === d.b.pt) return `${ptName(d.a)} 在 ${edgeName(d.line)} 的線上`;
-        return `${ptName(d.a)} 和 ${ptName(d.b)} 對 ${edgeName(d.line)} 對稱`;
+      case 'symL': {
+        const ln = d.thru ? `${ptName(d.thru[0])}–${ptName(d.thru[1]).replace(loopName(d.thru[1].loop), '')} 連線` : edgeName(d.line!);
+        if (d.a.loop === d.b.loop && d.a.pt === d.b.pt) return `${ptName(d.a)} 在 ${ln} 的線上`;
+        return `${ptName(d.a)} 和 ${ptName(d.b)} 對 ${ln} 對稱`;
+      }
+      case 'arcR':
+        return `${edgeName(d)} 圓弧半徑`;
+      case 'tanE': {
+        const n = draft[d.loop]?.length ?? 1;
+        const nb = { loop: d.loop, edge: d.end === 'start' ? (d.edge + n - 1) % n : (d.edge + 1) % n };
+        return `${edgeName(d)} 圓弧和 ${edgeName(nb).replace(loopName(d.loop), '')} 相切`;
+      }
       case 'dline':
         return `${ptName(d.a)} 到 ${edgeName(d.line)} 距離`;
       case 'tan':
@@ -1067,7 +1127,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     if (tool.kind === 'mirror') return `鏡射：點一條邊，輪廓 ${active + 1} 會對它鏡射`;
     if (tool.kind === 'symL') return `對邊對稱：${!tool.first ? '點一條邊當鏡射線' : !tool.second ? '點第一個點或輪廓中心' : '點第二個點（同一個點＝放到線上）'}`;
     if (tool.kind === 'dline') return `點到邊：${tool.first ? '點一條邊' : '點一個點、輪廓中心（＋）或原點'}`;
-    if (tool.kind === 'tan') return `相切：${tool.first ? '點一條邊或另一個圓' : '點一個圓（點圓周或圓心）'}`;
+    if (tool.kind === 'tan') return `相切：${!tool.first ? '點一個圓（圓周或圓心），或一段圓弧／一條邊' : 'edge' in tool.first ? '點相鄰的邊（圓弧相切），或一個圓' : '點一條邊或另一個圓'}`;
     if (tool.kind === 'symY' || tool.kind === 'symX') return `${t.label}：點${tool.first ? '第二' : '第一'}個點或輪廓中心（同一個點兩次＝放到${tool.kind === 'symY' ? ' Y' : ' X'} 軸上）`;
     return `${t.label}：點${tool.first ? '第二' : '第一'}個點、輪廓中心（＋）或原點`;
   })();
@@ -1158,12 +1218,13 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
                   const [mx, my] = toPx((p[0] + lp[(i + 1) % lp.length][0]) / 2, (p[1] + lp[(i + 1) % lp.length][1]) / 2);
                   const dl = Math.hypot(hx - mx, hy - my) || 1;
                   const lx = hx + ((hx - mx) / dl) * 16, ly = hy + ((hy - my) / dl) * 16 + 4;
+                  const lockedR = dims.find((d) => d.kind === 'arcR' && d.loop === li && d.edge === i) as { r: number } | undefined;
                   return (
                     <g key={`arc${i}`}>
                       <rect x={hx - 4.5} y={hy - 4.5} width={9} height={9} className="sk-apex" transform={`rotate(45 ${hx} ${hy})`} />
                       {!tool && (
-                        <text x={lx} y={ly} className="sk-r" onPointerDown={stop} onClick={() => setInline({ kind: 'arcR', loop: li, edge: i, x: lx, y: ly })}>
-                          R{fmtLen(k.R)}
+                        <text x={lx} y={ly} className={lockedR ? 'sk-r locked' : 'sk-r'} onPointerDown={stop} onClick={() => setInline({ kind: 'arcR', loop: li, edge: i, x: lx, y: ly })}>
+                          {lockedR ? `🔒R${fmtLen(lockedR.r)}` : `R${fmtLen(k.R)}`}
                         </text>
                       )}
                     </g>
@@ -1268,7 +1329,21 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
           })}
           {/* Against an edge's line: mirror pairs, point-to-line distances, tangency. */}
           {dims.map((d, di) => {
-            if ((d.kind !== 'symL' && d.kind !== 'dline' && d.kind !== 'tan') || !dimValid(d, draft)) return null;
+            if ((d.kind !== 'symL' && d.kind !== 'dline' && d.kind !== 'tan' && d.kind !== 'tanE') || !dimValid(d, draft)) return null;
+            if (d.kind === 'tanE') {
+              // Arc tangency: mark the joint.
+              const lp = draft[d.loop];
+              const J = lp[d.end === 'start' ? d.edge : (d.edge + 1) % lp.length];
+              const [tx, ty] = toPx(J[0], J[1]);
+              return (
+                <g key={`tane${di}`}>
+                  <circle cx={tx} cy={ty} r={7} className="sk-tan ring" />
+                  <text x={tx + 9} y={ty - 8} className="sk-mark">
+                    相切
+                  </text>
+                </g>
+              );
+            }
             if (d.kind === 'symL') {
               const [ax, ay] = toPx(...ptAt(d.a)), [bx, by] = toPx(...ptAt(d.b));
               const one = d.a.loop === d.b.loop && d.a.pt === d.b.pt;

@@ -241,15 +241,23 @@ export type Dim =
    * X axis ('x': top–bottom). a = b puts that point on the axis.
    */
   | { kind: 'sym'; a: PtRef; b: PtRef; axis: 'x' | 'y' }
-  /** a and b mirror each other across the line through an edge; a = b puts that point on the line. */
-  | { kind: 'symL'; a: PtRef; b: PtRef; line: EdgeRef }
+  /**
+   * a and b mirror each other across the line through an edge, or through two
+   * points (`thru`, e.g. the ends of a half outline once it's completed); a = b
+   * puts that point on the line.
+   */
+  | { kind: 'symL'; a: PtRef; b: PtRef; line?: EdgeRef; thru?: [PtRef, PtRef] }
   /** Signed distance of a point from the line through an edge (+ = left of the edge's direction). */
   | { kind: 'dline'; a: PtRef; line: EdgeRef; val: number }
   /**
    * A circle (loop whose centre is `a`) touching the line through an edge, or
    * touching another circle `b` (from outside, or from inside when `inside`).
    */
-  | { kind: 'tan'; a: PtRef; line?: EdgeRef; b?: PtRef; inside?: boolean };
+  | { kind: 'tan'; a: PtRef; line?: EdgeRef; b?: PtRef; inside?: boolean }
+  /** Radius of an arc edge locked: its bulge follows the chord. */
+  | { kind: 'arcR'; loop: number; edge: number; r: number }
+  /** Arc edge leaving (start) / arriving (end) along the neighbouring edge, without a kink. */
+  | { kind: 'tanE'; loop: number; edge: number; end: 'start' | 'end' };
 export type DimKind = NonNullable<Dim['kind']>;
 
 export const dimKind = (d: Dim): DimKind => d.kind ?? 'len';
@@ -264,6 +272,10 @@ const edgePts = (e: EdgeRef, n: number): [PtRef, PtRef] => [
   { loop: e.loop, pt: e.edge },
   { loop: e.loop, pt: (e.edge + 1) % n },
 ];
+
+/** The two points whose line a mirror constraint uses. */
+const symLine = (d: { line?: EdgeRef; thru?: [PtRef, PtRef] }, loops: Loop[]): [PtRef, PtRef] =>
+  d.thru ?? edgePts(d.line!, loops[d.line!.loop]?.length ?? 0);
 
 /** Every point a constraint reads (edge ends included); origin excluded. */
 export function dimPts(d: Dim, loops: Loop[]): PtRef[] {
@@ -283,7 +295,11 @@ export function dimPts(d: Dim, loops: Loop[]): PtRef[] {
     case 'eq':
       return [...edgePts(d.a, n(d.a.loop)), ...edgePts(d.b, n(d.b.loop))];
     case 'symL':
-      return [...expandRef(d.a, loops), ...expandRef(d.b, loops), ...edgePts(d.line, n(d.line.loop))];
+      return [...expandRef(d.a, loops), ...expandRef(d.b, loops), ...symLine(d, loops).flatMap((r) => expandRef(r, loops))];
+    case 'arcR':
+      return edgePts(d, n(d.loop));
+    case 'tanE':
+      return tanEPts(d, n(d.loop));
     case 'dline':
       return [...expandRef(d.a, loops), ...edgePts(d.line, n(d.line.loop))];
     case 'tan':
@@ -292,6 +308,11 @@ export function dimPts(d: Dim, loops: Loop[]): PtRef[] {
       return [...expandRef(d.a, loops), ...expandRef(d.b, loops)];
   }
 }
+/** The arc edge's ends and the far end of the neighbour it is tangent to. */
+const tanEPts = (d: { loop: number; edge: number; end: 'start' | 'end' }, m: number): PtRef[] => {
+  const [a, b] = edgePts(d, m);
+  return d.end === 'start' ? [{ loop: d.loop, pt: (d.edge + m - 1) % m }, a, b] : [a, b, { loop: d.loop, pt: (d.edge + 2) % m }];
+};
 const expandRef = (r: PtRef, loops: Loop[]): PtRef[] => (r.loop < 0 ? [] : r.pt === CENTER ? (loops[r.loop] ?? []).map((_, pt) => ({ loop: r.loop, pt })) : [r]);
 
 /** Where a point reference is now (origin, a loop point, or a loop's centre). */
@@ -352,7 +373,14 @@ export function dimValid(d: Dim, loops: Loop[]): boolean {
     case 'sym':
       return okPt(d.a) && okPt(d.b) && d.a.loop >= 0 && d.b.loop >= 0 && (d.axis === 'x' || d.axis === 'y');
     case 'symL':
-      return okPt(d.a) && okPt(d.b) && d.a.loop >= 0 && d.b.loop >= 0 && okEdge(d.line);
+      return (
+        okPt(d.a) && okPt(d.b) && d.a.loop >= 0 && d.b.loop >= 0 &&
+        (d.thru ? !d.line && Array.isArray(d.thru) && d.thru.length === 2 && okPt(d.thru[0]) && okPt(d.thru[1]) && !same(d.thru[0], d.thru[1]) : okEdge(d.line!))
+      );
+    case 'arcR':
+      return okEdge(d) && (loops[d.loop]?.length ?? 0) >= 3 && fin(d.r) && d.r > 0;
+    case 'tanE':
+      return okEdge(d) && (loops[d.loop]?.length ?? 0) >= 3 && (d.end === 'start' || d.end === 'end');
     case 'dline':
       return okPt(d.a) && okEdge(d.line) && fin(d.val);
     case 'tan': {
@@ -390,6 +418,10 @@ export function dimKey(d: Dim): string {
       return `symL:${[p(d.a), p(d.b)].sort().join('|')}`;
     case 'dline':
       return `dline:${p(d.a)}|${e(d.line)}`;
+    case 'arcR':
+      return `arcR:${e(d)}`;
+    case 'tanE':
+      return `tanE:${e(d)}:${d.end}`;
     case 'tan':
       return `tan:${d.line ? `${p(d.a)}|${e(d.line)}` : [p(d.a), p(d.b!)].sort().join('|')}`;
     default:
@@ -519,8 +551,13 @@ function term(d: Dim, P: SketchPt[][], orient: number[]): Term | null {
   return null;
 }
 
-/** All equations of a constraint (symmetry has two: one per axis). */
-function terms(d: Dim, P: SketchPt[][], orient: number[]): Term[] {
+/**
+ * All equations of a constraint (symmetry has two: one per axis). Arc rules
+ * measure the stored bulge, or with a plan (while solving) the bulge the
+ * edge's leading rule gives it.
+ */
+function terms(d: Dim, P: SketchPt[][], orient: number[], plan?: ArcPlan): Term[] {
+  if (d.kind === 'arcR' || d.kind === 'tanE') return arcTerms(d, P, orient, plan);
   if (d.kind === 'symL' || d.kind === 'dline' || d.kind === 'tan') return lineTerms(d, P);
   if (d.kind !== 'sym') {
     const t = term(d, P, orient);
@@ -564,9 +601,7 @@ function lineTerms(d: Extract<Dim, { kind: 'symL' | 'dline' | 'tan' }>, P: Sketc
     const ux = dx / Math.max(D, 1e-9), uy = dy / Math.max(D, 1e-9);
     return [{ refs: [d.a, d.b!], g: [[-ux, -uy], [ux, uy]], f: D - (d.inside ? Math.abs(r1 - r2) : r1 + r2), mm: 1 }];
   }
-  const line = d.line!;
-  const n = P[line.loop].length;
-  const [r0, r1] = edgePts(line, n);
+  const [r0, r1] = d.kind === 'symL' ? symLine(d, P) : edgePts(d.line!, P[d.line!.loop].length);
   const A0 = at(r0), A1 = at(r1);
   if (d.kind === 'dline' || d.kind === 'tan') {
     const q = lineDist(at(d.a), A0, A1);
@@ -590,6 +625,112 @@ function lineTerms(d: Extract<Dim, { kind: 'symL' | 'dline' | 'tan' }>, P: Sketc
     { refs: [d.a, d.b, r0, r1], g: [half, half, q.g0, q.g1], f: q.f, mm: 1 },
     { refs: [d.a, d.b, r0, r1], g: [[-q.ux, -q.uy], [q.ux, q.uy], [-h1[0], -h1[1]], h1], f: f2, mm: 1 },
   ];
+}
+
+/* ---------- Arc rules: a locked radius, tangent ends ---------- */
+
+type ArcDim = Extract<Dim, { kind: 'arcR' | 'tanE' }>;
+/** The rule that sets each ruled arc edge's bulge ("loop.edge" → rule); the others become equations on the points. */
+type ArcPlan = Map<string, ArcDim>;
+const clampBulge = (b: number) => Math.max(-4, Math.min(4, b));
+
+function arcPlan(dims: Dim[]): ArcPlan {
+  const rank = (d: ArcDim) => (d.kind === 'arcR' ? 0 : d.end === 'start' ? 1 : 2);
+  const plan: ArcPlan = new Map();
+  for (const d of dims) {
+    if (d.kind !== 'arcR' && d.kind !== 'tanE') continue;
+    const k = `${d.loop}.${d.edge}`, cur = plan.get(k);
+    if (!cur || rank(d) < rank(cur)) plan.set(k, d);
+  }
+  return plan;
+}
+
+/** Direction of the path arriving at point i (end of the edge before) or leaving it (start of edge i). */
+function pathDir(lp: SketchPt[], i: number, leaving: boolean): number | null {
+  const m = lp.length, e = leaving ? i : (i + m - 1) % m;
+  const a = lp[e], b = lp[(e + 1) % m];
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  if (Math.hypot(dx, dy) < 1e-9) return null;
+  const k = 2 * Math.atan(bulgeOf(a));
+  return Math.atan2(dy, dx) + (leaving ? k : -k);
+}
+
+/** Bulge an arc rule asks for, from where the points (and neighbours' bulges) are now. */
+function ruleBulge(d: ArcDim, P: SketchPt[][], orient: number[]): number | null {
+  const lp = P[d.loop], m = lp.length, a = lp[d.edge], b = lp[(d.edge + 1) % m];
+  const dx = b[0] - a[0], dy = b[1] - a[1], c = Math.hypot(dx, dy);
+  if (c < 1e-9) return null;
+  if (d.kind === 'arcR') {
+    const cur = bulgeOf(a);
+    // A straight edge turned into an arc bulges outwards.
+    return bulgeForRadius(Math.min(c, 2 * d.r), d.r, cur ? Math.sign(cur) : -orient[d.loop], Math.abs(cur) > 1);
+  }
+  const phi = Math.atan2(dy, dx);
+  // Start tangent = chord + 2·atan(b); end tangent = chord − 2·atan(b).
+  if (d.end === 'start') {
+    const din = pathDir(lp, d.edge, false);
+    return din === null ? null : clampBulge(Math.tan(wrapPi(din - phi) / 2));
+  }
+  const dout = pathDir(lp, (d.edge + 1) % m, true);
+  return dout === null ? null : clampBulge(Math.tan(wrapPi(phi - dout) / 2));
+}
+
+/** How far rule d is from holding if its edge had bulge b: mm off the radius, or radians off the tangent. */
+function ruleMiss(d: ArcDim, P: SketchPt[][], b: number): number | null {
+  const lp = P[d.loop], m = lp.length, A = lp[d.edge], B = lp[(d.edge + 1) % m];
+  const dx = B[0] - A[0], dy = B[1] - A[1], c = Math.hypot(dx, dy);
+  if (c < 1e-9) return null;
+  if (d.kind === 'arcR') return Math.abs(b) > 1e-9 ? c / 2 / Math.sin(2 * Math.atan(Math.abs(b))) - d.r : Math.max(d.r, 1);
+  const phi = Math.atan2(dy, dx), k = 2 * Math.atan(b);
+  const dir = d.end === 'start' ? pathDir(lp, d.edge, false) : pathDir(lp, (d.edge + 1) % m, true);
+  if (dir === null) return null;
+  return wrapPi(d.end === 'start' ? phi + k - dir : phi - k - dir);
+}
+
+function arcTerms(d: ArcDim, P: SketchPt[][], orient: number[], plan?: ArcPlan): Term[] {
+  const lp = P[d.loop];
+  const c = edgeLength(lp, d.edge);
+  const mm = d.kind === 'arcR' ? 1 : Math.max(c / 2, 1e-3);
+  if (!plan) {
+    // Measure what is stored now.
+    const f = ruleMiss(d, P, bulgeOf(lp[d.edge]));
+    return f === null ? [] : [{ refs: [], g: [], f, mm }];
+  }
+  const lead = plan.get(`${d.loop}.${d.edge}`) ?? d;
+  // The leading rule holds by making the bulge; only a radius over a chord too long for it is left over.
+  if (lead === d && d.kind === 'tanE') return [];
+  const fn = () => {
+    const b = ruleBulge(lead, P, orient);
+    return b === null ? null : ruleMiss(d, P, b);
+  };
+  const f = fn();
+  if (f === null || (lead === d && Math.abs(f) < 1e-12)) return [];
+  const refs: PtRef[] = [];
+  for (const r of [...dimPts(lead, P), ...dimPts(d, P)]) if (!refs.some((q) => q.loop === r.loop && q.pt === r.pt)) refs.push(r);
+  // Numeric gradient (the rule's bulge depends on the points in a tangle of atans).
+  const h = 1e-6;
+  const g = refs.map((r): [number, number] => {
+    const p = P[r.loop][r.pt], out: [number, number] = [0, 0];
+    for (const k of [0, 1] as const) {
+      const v = p[k];
+      p[k] = v + h;
+      const f1 = fn();
+      p[k] = v - h;
+      const f0 = fn();
+      p[k] = v;
+      out[k] = f1 !== null && f0 !== null ? wrapPi(f1 - f0) / (2 * h) : 0;
+    }
+    return out;
+  });
+  return [{ refs, g, f, mm }];
+}
+
+/** Set every ruled arc edge's bulge from its leading rule. */
+function applyArcPlan(P: SketchPt[][], plan: ArcPlan, orient: number[]) {
+  for (const d of plan.values()) {
+    const b = ruleBulge(d, P, orient);
+    if (b !== null) P[d.loop][d.edge][3] = b;
+  }
 }
 
 /** How far (mm) a constraint is from holding now; null if it points at nothing. */
@@ -620,6 +761,10 @@ export function dimMeasure(d: Dim, loops: Loop[]): number | null {
       const [r0, r1] = edgePts(d.line, loops[d.line.loop].length);
       return lineDist(at(d.a), at(r0), at(r1))?.f ?? null;
     }
+    case 'arcR': {
+      const lp = loops[d.loop];
+      return arcInfo(lp[d.edge], lp[(d.edge + 1) % lp.length], bulgeOf(lp[d.edge]))?.R ?? null;
+    }
     default:
       return null;
   }
@@ -637,6 +782,8 @@ function valueOf(d: Dim, v: number): Partial<Dim> {
     case 'dist':
     case 'dline':
       return { val: v } as Partial<Dim>;
+    case 'arcR':
+      return { r: v } as Partial<Dim>;
     default:
       return {};
   }
@@ -662,13 +809,15 @@ export function solveSketch(loops: Loop[], dims: Dim[], pinned: Pin[], axis: Axi
   ];
   const wOf = (r: PtRef) => (r.loop < 0 ? 0 : W[r.loop][r.pt]);
   const pt = (r: PtRef) => (r.loop < 0 ? null : P[r.loop][r.pt]);
+  const plan = arcPlan(all);
   const ts: Term[] = [];
   let err = 0, last = Infinity;
   for (let it = 0; it < 3000; it++) {
     err = 0;
+    applyArcPlan(P, plan, orient);
     for (const d of all) {
      ts.length = 0;
-     ts.push(...terms(d, P, orient));
+     ts.push(...terms(d, P, orient, plan));
      for (const t of ts) {
       err = Math.max(err, Math.abs(t.f) * t.mm);
       // A loop's centre moves when the whole loop moves: spread its pull over
@@ -704,6 +853,7 @@ export function solveSketch(loops: Loop[], dims: Dim[], pinned: Pin[], axis: Axi
       last = err;
     }
   }
+  applyArcPlan(P, plan, orient);
   const r = (v: number) => Math.round(v * 1e4) / 1e4;
   return { loops: P.map((lp) => lp.map((p) => movePt(p, r(p[0]), r(p[1])))), err };
 }
@@ -734,7 +884,9 @@ function mapDim(d: Dim, fp: MapPt, fe: MapEdge): Dim | null {
     case undefined:
     case 'len':
     case 'h':
-    case 'v': {
+    case 'v':
+    case 'arcR':
+    case 'tanE': {
       const e = fe({ loop: d.loop, edge: d.edge });
       return e && { ...d, loop: e.loop, edge: e.edge };
     }
@@ -749,8 +901,14 @@ function mapDim(d: Dim, fp: MapPt, fe: MapEdge): Dim | null {
       return a && b && { ...d, a, b };
     }
     case 'symL': {
-      const a = fp(d.a), b = fp(d.b), line = fe(d.line);
-      return a && b && line && { ...d, a, b, line };
+      const a = fp(d.a), b = fp(d.b);
+      if (!a || !b) return null;
+      if (d.thru) {
+        const t0 = fp(d.thru[0]), t1 = fp(d.thru[1]);
+        return t0 && t1 && { ...d, a, b, thru: [t0, t1] };
+      }
+      const line = fe(d.line!);
+      return line && { ...d, a, b, line };
     }
     case 'dline': {
       const a = d.a.loop < 0 ? d.a : fp(d.a), line = fe(d.line);
@@ -887,7 +1045,8 @@ export function mirrorJoin(lp: Loop, m: Mirror, round = (v: number) => Math.roun
  * fixed when no remaining free motion moves it. Corner radii and arc bulges
  * are set directly, not solved, so they don't count.
  */
-export function freedom(loops: Loop[], dims: Dim[], axis: AxisEdge[]): { dof: number; free: boolean[][] } {
+export function freedom(loops0: Loop[], dims: Dim[], axis: AxisEdge[]): { dof: number; free: boolean[][] } {
+  const loops = loops0.map((lp) => lp.map((p) => [...p] as SketchPt)); // arc rules nudge points to differentiate
   const idx: number[][] = [];
   let nv = 0;
   loops.forEach((lp, l) => (idx[l] = lp.map(() => ((nv += 2), nv - 2))));
@@ -897,8 +1056,9 @@ export function freedom(loops: Loop[], dims: Dim[], axis: AxisEdge[]): { dof: nu
     ...axis.filter((e) => loops[e.loop]?.[e.a] && e.b === (e.a + 1) % loops[e.loop].length).map((e) => ({ kind: e.axis, loop: e.loop, edge: e.a }) as Dim),
   ];
   const rows: number[][] = [];
+  const plan = arcPlan(all);
   for (const d of all)
-    for (const t of terms(d, loops, orient)) {
+    for (const t of terms(d, loops, orient, plan)) {
       const row = new Array(nv).fill(0);
       t.refs.forEach((r, i) => {
         if (r.loop < 0) return;
