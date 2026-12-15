@@ -37,7 +37,7 @@ export default defineTemplate({
       ],
       help: '重建會用體素重新包一層外皮，能補洞、去掉內部的面，但小於細緻度的細節會不見。',
     }),
-    detail: p.integer({ label: '重建細緻度', min: 60, max: 320, default: 160, group: '模型', help: '需要重建時，最長邊切成幾格。越高越細，也越慢。' }),
+    detail: p.integer({ label: '重建細緻度', min: 60, max: 320, default: 160, group: '模型', help: '需要重建時，最長邊切成幾格。越高越細，也越慢；又大又方的模型會自動降一點，避免記憶體不足。' }),
     crumbs: p.boolean({ label: '移除漂浮碎片', default: true, group: '模型', help: '刪掉體積不到最大塊 1% 的小碎片。' }),
     maxTris: p.select({
       label: '三角面上限', default: '200000', group: '模型',

@@ -15,6 +15,8 @@ import type { RawMesh } from './template';
 
 /** Taubin smoothing passes on the rebuilt surface. */
 const SMOOTH_PASSES = 2;
+/** Voxel grid cap for the rebuild (see rebuild). */
+const MAX_CELLS = 16e6;
 
 export type RepairMode = 'auto' | 'rebuild';
 
@@ -76,8 +78,13 @@ export function rebuild(M: ManifoldToplevel, raw: RawMesh, voxels: number): Mani
     }
   const maxDim = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
   if (!(maxDim > 0)) throw new Error('模型沒有體積');
-  const h = maxDim / voxels;
   const pad = 10; // room for the widest closing
+  // A chunky model at full detail (340³ ≈ 39 M cells) peaked near 2.5 GB with
+  // the mesh it makes; past MAX_CELLS the voxels coarsen (long models keep full detail).
+  const cells = (vx: number) => [0, 1, 2].reduce((p, k) => p * (Math.max(1, Math.ceil(((hi[k] - lo[k]) * vx) / maxDim)) + 2 * pad), 1);
+  let vox = voxels;
+  while (vox > 40 && cells(vox) > MAX_CELLS) vox *= 0.97;
+  const h = maxDim / vox;
   const n = [0, 1, 2].map((k) => Math.max(1, Math.ceil((hi[k] - lo[k]) / h)) + 2 * pad);
   const o = [0, 1, 2].map((k) => lo[k] - pad * h); // grid origin; voxel centre i → o + (i + 0.5) h
   const [nx, ny, nz] = n;
@@ -108,14 +115,17 @@ export function rebuild(M: ManifoldToplevel, raw: RawMesh, voxels: number): Mani
   //      call the rest inside and shrink it back by r. Holes up to about 2r
   //      voxels close. Start small and widen while that encloses clearly
   //      more (a hole let the flood in); stop once it no longer does.
-  let best = floodInside(wall, nx, ny, nz, 1);
-  for (const r of [2, 3, 5, 8]) {
-    if (r + 2 > pad) break;
-    const next = floodInside(wall, nx, ny, nz, r);
-    if (next.count < best.count * 1.1) break;
-    best = next;
-  }
-  const inside = best.inside;
+  const inside = (() => {
+    const queue = new Int32Array(N); // shared by every flood, freed after
+    let best = floodInside(wall, nx, ny, nz, 1, queue);
+    for (const r of [2, 3, 5, 8]) {
+      if (r + 2 > pad) break;
+      const next = floodInside(wall, nx, ny, nz, r, queue);
+      if (next.count < best.count * 1.1) break;
+      best = next;
+    }
+    return best.inside;
+  })();
 
   // 5. Signed distance near the surface: exact distance to the nearest
   //    triangle, sign from the flood (inside / outside). Right at the
@@ -162,11 +172,16 @@ export function rebuild(M: ManifoldToplevel, raw: RawMesh, voxels: number): Mani
     for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) cellTris[fillAt[(z * by + y) * bx + x]++] = t;
   }
 
+  // Only the band near the surface needs distances: store them per band cell.
+  let nb = 0;
+  for (let i = 0; i < N; i++) nb += band[i];
+  const cellsOf = new Int32Array(nb);
+  for (let i = 0, k = 0; i < N; i++) if (band[i]) cellsOf[k++] = i;
   const q = [0, 0, 0];
-  const near = new Float32Array(N).fill(-1); // distance in voxels, -1 = not computed
-  const side = new Int8Array(N); // +1 in front of the nearest triangle's face
-  for (let i = 0; i < N; i++) {
-    if (!band[i]) continue;
+  const near = new Float32Array(nb).fill(-1); // distance in voxels, -1 = not computed
+  const side = new Int8Array(nb); // +1 in front of the nearest triangle's face
+  for (let k = 0; k < nb; k++) {
+    const i = cellsOf[k];
     const x = i % nx, y = Math.floor(i / nx) % ny, z = Math.floor(i / sz);
     const px = o[0] + (x + 0.5) * h, py = o[1] + (y + 0.5) * h, pz = o[2] + (z + 0.5) * h;
     const cell = (Math.floor(z / BIN) * by + Math.floor(y / BIN)) * bx + Math.floor(x / BIN);
@@ -183,26 +198,27 @@ export function rebuild(M: ManifoldToplevel, raw: RawMesh, voxels: number): Mani
       }
     }
     if (bestT < 0) continue;
-    near[i] = Math.sqrt(best) / h;
+    near[k] = Math.sqrt(best) / h;
     const A = I[bestT] * 3, B = I[bestT + 1] * 3, C = I[bestT + 2] * 3;
     const ux = P[B] - P[A], uy = P[B + 1] - P[A + 1], uz = P[B + 2] - P[A + 2];
     const vx = P[C] - P[A], vy = P[C + 1] - P[A + 1], vz = P[C + 2] - P[A + 2];
     const dot = (px - bq0) * (uy * vz - uz * vy) + (py - bq1) * (uz * vx - ux * vz) + (pz - bq2) * (ux * vy - uy * vx);
-    side[i] = dot > 0 ? 1 : dot < 0 ? -1 : 0;
+    side[k] = dot > 0 ? 1 : dot < 0 ? -1 : 0;
   }
   // Do the normals point outward? Vote where the flood is trustworthy.
   let agree = 0, disagree = 0;
-  for (let i = 0; i < N; i++) {
-    if (near[i] < 0.9 || !side[i]) continue;
-    if ((side[i] < 0) === (inside[i] === 1)) agree++;
+  for (let k = 0; k < nb; k++) {
+    if (near[k] < 0.9 || !side[k]) continue;
+    if ((side[k] < 0) === (inside[cellsOf[k]] === 1)) agree++;
     else disagree++;
   }
   const orient = disagree > agree ? -1 : 1;
-  for (let i = 0; i < N; i++) {
-    if (near[i] < 0) continue;
+  for (let k = 0; k < nb; k++) {
+    if (near[k] < 0) continue;
+    const i = cellsOf[k];
     let s = inside[i] ? 1 : -1;
-    if (edge[i] && near[i] < 0.9 && side[i]) s = -side[i] * orient;
-    field[i] = s * Math.min(CAP, near[i]);
+    if (edge[i] && near[k] < 0.9 && side[k]) s = -side[k] * orient;
+    field[i] = s * Math.min(CAP, near[k]);
   }
 
   const sample = (x: number, y: number, z: number) => {
@@ -280,12 +296,11 @@ function smooth(M: ManifoldToplevel, m: Manifold, passes: number) {
   return out.status() === 'NoError' && !out.isEmpty() ? out : m;
 }
 
-function floodInside(wall0: Uint8Array, nx: number, ny: number, nz: number, r: number) {
+function floodInside(wall0: Uint8Array, nx: number, ny: number, nz: number, r: number, queue: Int32Array) {
   const N = nx * ny * nz, sz = nx * ny;
   let wall = wall0;
   for (let k = 0; k < r; k++) wall = grow(wall, nx, ny, nz);
   const outside = new Uint8Array(N);
-  const queue = new Int32Array(N);
   let qh = 0, qt = 0;
   const seed = (i: number) => {
     if (!wall[i] && !outside[i]) {

@@ -64,51 +64,80 @@ export default defineTemplate({
     for (let j = ny - 1; j > 0; j--) perimeter.push(j * nx);
 
     // Flat: the bottom is a fan around a centre point. Curved: warping only
-    // moves vertices, so fan triangles would become chords cutting across the
-    // arc (a wedge of plastic behind the image): the bottom is a grid like the top.
+    // moves vertices, so a fan's triangles would become chords cutting across
+    // the arc (a wedge of plastic behind the image). The bottom then gets
+    // columns close enough that a chord strays under 0.01 mm from the arc
+    // (the bend is only along X); its edge rows/columns match the top's points.
     const curved = v.curve > 0;
-    const verts = new Float32Array((top + (curved ? top : perimeter.length + 1)) * 3);
-    for (let j = 0; j < ny; j++) {
-      for (let i = 0; i < nx; i++) {
-        const k = (j * nx + i) * 3;
-        verts[k] = i * dx;
-        verts[k + 1] = j * dy;
-        verts[k + 2] = thickness(i * dx, j * dy);
-      }
-    }
-    if (curved) {
-      for (let g = 0; g < top; g++) verts.set([verts[g * 3], verts[g * 3 + 1], 0], (top + g) * 3);
-    } else {
-      perimeter.forEach((g, n) => verts.set([verts[g * 3], verts[g * 3 + 1], 0], (top + n) * 3));
-      verts.set([W / 2, H / 2, 0], (top + perimeter.length) * 3);
-    }
-    const centre = top + perimeter.length;
-    const bottomOf = (n: number) => (curved ? top + perimeter[n] : top + n);
+    const R = curved ? W / ((v.curve * Math.PI) / 180) : Infinity;
+    const step = curved ? Math.max(1, Math.floor(Math.sqrt(8 * R * 0.01) / dx)) : 1;
+    const coarse: number[] = [];
+    for (let i = 0; i < nx - 1; i += step) coarse.push(i);
+    coarse.push(nx - 1);
+    const all = Array.from({ length: nx }, (_, i) => i);
+    const rowCols = (j: number) => (j === 0 || j === ny - 1 ? all : coarse);
 
+    const xyz: number[] = [];
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) xyz.push(i * dx, j * dy, thickness(i * dx, j * dy));
     const tris: number[] = [];
     for (let j = 0; j < ny - 1; j++) {
       for (let i = 0; i < nx - 1; i++) {
         const a = j * nx + i, b = a + 1, c = a + nx + 1, d = a + nx;
         tris.push(a, b, c, a, c, d);
-        if (curved) tris.push(top + a, top + c, top + b, top + a, top + d, top + c); // bottom, facing down
       }
     }
     const P = perimeter.length;
+    let bottomOf: (n: number) => number;
+    if (curved) {
+      // Bottom vertices by grid position.
+      const at = new Map<number, number>();
+      const bv = (i: number, j: number) => {
+        const g = j * nx + i;
+        let k = at.get(g);
+        if (k === undefined) {
+          k = xyz.length / 3;
+          xyz.push(i * dx, j * dy, 0);
+          at.set(g, k);
+        }
+        return k;
+      };
+      // Between two rows (both straight, parallel): zip along X, facing down.
+      for (let j = 0; j < ny - 1; j++) {
+        const L = rowCols(j), U = rowCols(j + 1);
+        let p = 0, q = 0;
+        while (p < L.length - 1 || q < U.length - 1) {
+          if (q === U.length - 1 || (p < L.length - 1 && L[p + 1] <= U[q + 1])) {
+            tris.push(bv(L[p], j), bv(U[q], j + 1), bv(L[p + 1], j));
+            p++;
+          } else {
+            tris.push(bv(L[p], j), bv(U[q], j + 1), bv(U[q + 1], j + 1));
+            q++;
+          }
+        }
+      }
+      bottomOf = (n) => bv(perimeter[n] % nx, Math.floor(perimeter[n] / nx));
+    } else {
+      const base = xyz.length / 3;
+      perimeter.forEach((g) => xyz.push(xyz[g * 3], xyz[g * 3 + 1], 0));
+      const centre = xyz.length / 3;
+      xyz.push(W / 2, H / 2, 0);
+      for (let n = 0; n < P; n++) tris.push(centre, base + ((n + 1) % P), base + n); // bottom, facing down
+      bottomOf = (n) => base + n;
+    }
     for (let n = 0; n < P; n++) {
       const ta = perimeter[n], tb = perimeter[(n + 1) % P];
       const ba = bottomOf(n), bb = bottomOf((n + 1) % P);
       tris.push(ba, bb, tb, ba, tb, ta); // side wall, outward
-      if (!curved) tris.push(centre, bb, ba); // bottom, facing down
     }
+    const verts = Float32Array.from(xyz);
 
     let solid = M.Manifold.ofMesh(
       new M.Mesh({ numProp: 3, vertProperties: verts, triVerts: Uint32Array.from(tris) }),
     );
 
-    if (v.curve > 0) {
+    if (curved) {
       // Roll around the Z axis and stand it up: image x → arc, image y → height,
       // thickness → radius. (x, z, y) ordering keeps the mesh right-handed.
-      const R = W / ((v.curve * Math.PI) / 180);
       solid = solid.warpBatch((p, count) => {
         for (let i = 0; i < count; i++) {
           const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2];

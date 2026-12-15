@@ -51,7 +51,7 @@ export const SHAPE_SCHEMAS: Record<ShapeKind, ParamSchema> = {
         { value: 'rebuild', label: '一律重建' },
       ],
     }),
-    detail: p.integer({ label: '重建細緻度', min: 60, max: 320, default: 160 }),
+    detail: p.integer({ label: '重建細緻度', min: 60, max: 320, default: 160, help: '需要重建時，最長邊切成幾格；又大又方的模型會自動降一點，避免記憶體不足。' }),
   },
   template: {},
 };

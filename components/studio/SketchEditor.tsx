@@ -453,18 +453,35 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
       setDraft(draftRef.current);
     } else {
       d.moved = true;
-      const [x, y] = snapPt(...toMm(px, py), { loop: d.loop, pt: d.pt });
-      const cur = draftRef.current;
-      const p = cur[d.loop]?.[d.pt];
-      if (!p) return;
-      const moved = setPt(cur, d.loop, d.pt, movePt(p, x, y));
-      // Alt drags freely; otherwise constraints and straight edges follow.
-      draftRef.current = e.altKey ? moved : settle(moved, dims, { loop: d.loop, pt: d.pt }, d.start, true) ?? cur;
-      setDraft(draftRef.current);
+      // Solving can take a while: once per frame, with the latest pointer.
+      const first = !pendingMove.current;
+      pendingMove.current = { d, px, py, alt: e.altKey };
+      if (first) moveFrame.current = requestAnimationFrame(flushMove);
     }
   };
+  /** The latest point drag, not solved yet. */
+  const pendingMove = useRef<{ d: Extract<Drag, { kind: 'pt' }>; px: number; py: number; alt: boolean } | null>(null);
+  const moveFrame = useRef(0);
+  const flushMove = () => {
+    cancelAnimationFrame(moveFrame.current);
+    const m = pendingMove.current;
+    pendingMove.current = null;
+    if (!m) return;
+    const { d } = m;
+    const [x, y] = snapPt(...toMm(m.px, m.py), { loop: d.loop, pt: d.pt });
+    const cur = draftRef.current;
+    const p = cur[d.loop]?.[d.pt];
+    if (!p) return;
+    const moved = setPt(cur, d.loop, d.pt, movePt(p, x, y));
+    // Alt drags freely; otherwise constraints and straight edges follow.
+    draftRef.current = m.alt ? moved : settle(moved, dims, { loop: d.loop, pt: d.pt }, d.start, true) ?? cur;
+    setDraft(draftRef.current);
+  };
+  useEffect(() => () => cancelAnimationFrame(moveFrame.current), []);
 
   const onPointerUp = (e: React.PointerEvent) => {
+    // The last move first, so the release lands where the pointer was.
+    if (drag.current?.kind === 'pt') flushMove();
     const d = drag.current;
     drag.current = null;
     setDragging(false);

@@ -158,10 +158,11 @@ export default function Studio() {
     return `自由設計-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
   };
 
-  /** Drop the body so its lowest point touches the bed. */
+  /** Drop the body so its lowest point (pattern copies included) touches the bed. */
   const dropToBed = (b: Body) => {
     const shape = local.find((l) => l.bodyId === b.id);
-    if (!shape) return;
+    // Mirrored across the XY plane it is symmetric about z = 0: no height puts it all above the bed.
+    if (!shape || b.mirror === 'z') return;
     const m = new THREE.Matrix4().compose(
       new THREE.Vector3(...b.pos),
       new THREE.Quaternion().setFromEuler(new THREE.Euler((b.rot[0] * Math.PI) / 180, (b.rot[1] * Math.PI) / 180, (b.rot[2] * Math.PI) / 180, 'ZYX')),
@@ -173,6 +174,9 @@ export default function Studio() {
       v.set(shape.positions[i], shape.positions[i + 1], shape.positions[i + 2]).applyMatrix4(m);
       minZ = Math.min(minZ, v.z);
     }
+    // A linear pattern stepping down puts its last copy lowest (circular copies turn about Z: same height).
+    const p = b.pattern;
+    if (p.kind === 'linear') minZ += Math.min(0, p.step[2] * (Math.max(1, Math.round(p.n)) - 1));
     if (Number.isFinite(minZ)) s.update(b.id, { pos: [b.pos[0], b.pos[1], Math.round((b.pos[2] - minZ) * 1000) / 1000] });
   };
 
@@ -525,7 +529,13 @@ function Inspector({ body, onDrop, onSketch }: { body: Body; onDrop: () => void;
       <ParamPanel idPrefix="copy-" schema={COPY_SCHEMA} values={copyValues(body)} onChange={(k, v) => s.update(id, withCopyValue(body, k, v), `copy:${k}`)} />
 
       <div className="sidebar-actions">
-        <button type="button" className="secondary" onClick={onDrop}>
+        <button
+          type="button"
+          className="secondary"
+          onClick={onDrop}
+          disabled={body.mirror === 'z'}
+          title={body.mirror === 'z' ? '對 XY 平面（上下）鏡射時，物件和鏡像以 Z = 0 上下對稱，沒辦法整個放到床上' : '讓最低點（含陣列複製出來的）剛好碰到床面'}
+        >
           放到床上
         </button>
         <button type="button" className="secondary" onClick={() => s.duplicate(id)} title="Ctrl+D">
