@@ -5,6 +5,7 @@ import {
   axisEdges,
   circleLoop,
   closestOnSegment,
+  CENTER,
   CONFLICT,
   dimKey,
   dimKind,
@@ -22,6 +23,7 @@ import {
   loopArea,
   polygonLoop,
   rectLoop,
+  refAt,
   roundLoop,
   solveSketch,
   starLoop,
@@ -59,7 +61,7 @@ type Drag =
 /** The inline number box on the drawing: a constraint's value or a corner radius. */
 type Inline = { kind: 'dim'; dim: Dim; replace?: number; x: number; y: number } | { kind: 'r'; loop: number; pt: number; x: number; y: number } | null;
 /** A constraint tool waiting for clicks (pair tools remember the first pick). */
-type ToolKind = Exclude<DimKind, 'len'>;
+type ToolKind = Exclude<DimKind, 'len' | 'sym'> | 'symY' | 'symX';
 type Tool = { kind: ToolKind; first?: EdgeRef | PtRef } | null;
 
 const HIT = 9; // px
@@ -77,7 +79,11 @@ const TOOLS: { kind: ToolKind; label: string; title: string }[] = [
   { kind: 'dx', label: '水平距離', title: '兩點（或點到原點）的左右距離' },
   { kind: 'dy', label: '垂直距離', title: '兩點（或點到原點）的上下距離' },
   { kind: 'dist', label: '距離', title: '兩點（或點到原點）的直線距離' },
+  { kind: 'symY', label: '左右對稱', title: '兩個點（或輪廓中心）對 Y 軸左右對稱；同一點點兩次＝放到 Y 軸上' },
+  { kind: 'symX', label: '上下對稱', title: '兩個點（或輪廓中心）對 X 軸上下對稱；同一點點兩次＝放到 X 軸上' },
 ];
+/** Tools that pick points (loop centres show up as pickable crosses). */
+const POINT_TOOLS: ToolKind[] = ['dx', 'dy', 'dist', 'symY', 'symX'];
 
 /** The value a user sees and types for a constraint (mm or °); null if it has none. */
 function shownValue(d: Dim): number | null {
@@ -220,7 +226,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     onChange({ loops, dims: nextDims }, key);
   };
   const setPt = (loops: Loop[], l: number, i: number, p: SketchPt) => loops.map((lp, li) => (li === l ? lp.map((q, qi) => (qi === i ? p : q)) : lp));
-  const ptAt = (r: PtRef): [number, number] => (r.loop < 0 ? [0, 0] : [draft[r.loop]?.[r.pt]?.[0] ?? 0, draft[r.loop]?.[r.pt]?.[1] ?? 0]);
+  const ptAt = (r: PtRef) => refAt(draft, r);
 
   /**
    * Re-fit the other points around a moved point so constraints hold and
@@ -280,6 +286,15 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
         const [qx, qy] = toPx(lp[i][0], lp[i][1]);
         if (Math.hypot(qx - px, qy - py) <= HIT) return { loop: l, pt: i };
       }
+    }
+    return null;
+  };
+  /** A loop's centre cross (picked by point tools: a circle is placed by its centre). */
+  const hitCenter = (px: number, py: number): PtRef | null => {
+    for (let l = 0; l < draft.length; l++) {
+      if (draft[l].length < 3) continue;
+      const [cx, cy] = toPx(...refAt(draft, { loop: l, pt: CENTER }));
+      if (Math.hypot(cx - px, cy - py) <= HIT) return { loop: l, pt: CENTER };
     }
     return null;
   };
@@ -446,10 +461,15 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
       case 'perp':
       case 'eq':
         return [{ loop: d.a.loop, pt: d.a.edge }, { loop: d.a.loop, pt: (d.a.edge + 1) % n(d.a.loop) }, { loop: d.b.loop, pt: d.b.edge }];
+      case 'sym':
+        // Nothing held: centring a locked-size shape on an axis means sliding all of it.
+        return [];
       default:
-        return d.a.loop >= 0 ? [d.a] : [];
+        return expand(d.a);
     }
   };
+  /** A point reference as pins: a centre holds its whole loop. */
+  const expand = (r: PtRef): Pin[] => (r.loop < 0 ? [] : r.pt === CENTER ? (draft[r.loop] ?? []).map((_, pt) => ({ loop: r.loop, pt })) : [r]);
 
   /**
    * Add (or change) a constraint and move the sketch to satisfy it. Straight
@@ -469,7 +489,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     // A distance to another loop (placing a hole) carries that loop along,
     // with whatever is already tied to it, as one rigid piece.
     const carry =
-      (d.kind === 'dx' || d.kind === 'dy' || d.kind === 'dist') && d.a.loop !== d.b.loop
+      (d.kind === 'dx' || d.kind === 'dy' || d.kind === 'dist' || d.kind === 'sym') && d.a.loop !== d.b.loop
         ? (() => {
             const mover = d.b.loop >= 0 ? d.b : d.a, fixed = mover === d.b ? d.a : d.b;
             // Ties straight to the fixed side don't count (a hole placed left–right
@@ -479,11 +499,15 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
             return group.has(fixed.loop) ? null : group;
           })()
         : null;
-    if (carry && (d.kind === 'dx' || d.kind === 'dy' || d.kind === 'dist')) {
+    if (carry && (d.kind === 'dx' || d.kind === 'dy' || d.kind === 'dist' || d.kind === 'sym')) {
       const moverIsB = d.b.loop >= 0;
       const A = ptAt(d.a), B = ptAt(d.b);
       let tx = 0, ty = 0;
-      if (d.kind === 'dx') tx = d.val - (B[0] - A[0]);
+      if (d.kind === 'sym') {
+        // b goes to a's mirror image.
+        tx = (d.axis === 'y' ? -A[0] : A[0]) - B[0];
+        ty = (d.axis === 'x' ? -A[1] : A[1]) - B[1];
+      } else if (d.kind === 'dx') tx = d.val - (B[0] - A[0]);
       else if (d.kind === 'dy') ty = d.val - (B[1] - A[1]);
       else {
         const len = Math.hypot(B[0] - A[0], B[1] - A[1]);
@@ -573,12 +597,19 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
       later(() => editDim({ kind: 'angle', loop: h.loop, pt: h.pt, deg: 90 }, lx, ly));
       return true;
     }
-    const h: PtRef | null = hitPoint(px, py) ?? (hitOrigin(px, py) ? { loop: -1, pt: 0 } : null);
+    const sym = k === 'symY' || k === 'symX';
+    const h: PtRef | null = hitPoint(px, py) ?? hitCenter(px, py) ?? (!sym && hitOrigin(px, py) ? { loop: -1, pt: 0 } : null);
     if (!h) return false;
     if (h.loop >= 0) setActive(h.loop);
     const f = tool.first as PtRef | undefined;
     if (!f) {
       setTool({ kind: k, first: h });
+      return true;
+    }
+    if (sym) {
+      // The same point twice puts it on the axis.
+      applyDim({ kind: 'sym', a: f, b: h, axis: k === 'symY' ? 'y' : 'x' });
+      setTool({ kind: k });
       return true;
     }
     if (f.loop === h.loop && f.pt === h.pt) return true;
@@ -597,7 +628,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     const n = draft[e.loop]?.length ?? 0;
     return `${loopName(e.loop)}邊 ${e.edge + 1}–${((e.edge + 1) % Math.max(1, n)) + 1}`;
   };
-  const ptName = (r: PtRef) => (r.loop < 0 ? '原點' : `${loopName(r.loop)}點 ${r.pt + 1}`);
+  const ptName = (r: PtRef) => (r.loop < 0 ? '原點' : r.pt === CENTER ? `${loopName(r.loop)}中心` : `${loopName(r.loop)}點 ${r.pt + 1}`);
   const describe = (d: Dim): string => {
     named = dimLoops(d, draft).some((l) => l !== active);
     switch (d.kind) {
@@ -622,6 +653,11 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
         return `${ptName(d.a)}→${ptName(d.b)} 上下`;
       case 'dist':
         return `${ptName(d.a)}→${ptName(d.b)} 距離`;
+      case 'sym': {
+        const ax = d.axis === 'y' ? 'Y' : 'X';
+        if (d.a.loop === d.b.loop && d.a.pt === d.b.pt) return `${ptName(d.a)} 在 ${ax} 軸上`;
+        return `${ptName(d.a)} 和 ${ptName(d.b)} ${d.axis === 'y' ? '左右' : '上下'}對稱`;
+      }
     }
   };
 
@@ -708,7 +744,8 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
     if (tool.kind === 'h' || tool.kind === 'v') return `${t.label}：點一條邊`;
     if (tool.kind === 'par' || tool.kind === 'perp' || tool.kind === 'eq') return `${t.label}：點${tool.first ? '第二' : '第一'}條邊`;
     if (tool.kind === 'angle') return '角度：點一個角';
-    return `${t.label}：點${tool.first ? '第二' : '第一'}個點（也可以點原點）`;
+    if (tool.kind === 'symY' || tool.kind === 'symX') return `${t.label}：點${tool.first ? '第二' : '第一'}個點或輪廓中心（同一個點兩次＝放到${tool.kind === 'symY' ? ' Y' : ' X'} 軸上）`;
+    return `${t.label}：點${tool.first ? '第二' : '第一'}個點、輪廓中心（＋）或原點`;
   })();
 
   const addLoop = (l: Loop) => {
@@ -762,7 +799,7 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
               旋轉軸
             </text>
           )}
-          {tool && !EDGE_TOOLS.includes(tool.kind) && tool.kind !== 'angle' && <circle cx={ox} cy={oy} r={5} className={pickPt?.loop === -1 ? 'sk-origin on' : 'sk-origin'} />}
+          {tool && (tool.kind === 'dx' || tool.kind === 'dy' || tool.kind === 'dist') && <circle cx={ox} cy={oy} r={5} className={pickPt?.loop === -1 ? 'sk-origin on' : 'sk-origin'} />}
           {refs.map((r, i) => (
             <path key={`ref${i}`} d={path(r)} className="sk-ref" />
           ))}
@@ -851,6 +888,29 @@ export default function SketchEditor({ name, sketch, onChange, refs, revolve, on
               </text>
             );
           })()}
+          {/* Loop centres: pickable while a point tool is on, and wherever a constraint uses one. */}
+          {draft.map((lp, l) => {
+            if (lp.length < 3) return null;
+            const used = dims.some((d) => 'a' in d && [d.a, d.b].some((r) => 'pt' in r && r.loop === l && r.pt === CENTER));
+            if (!used && !(tool && POINT_TOOLS.includes(tool.kind))) return null;
+            const [cx, cy] = toPx(...refAt(draft, { loop: l, pt: CENTER }));
+            const on = pickPt?.loop === l && pickPt.pt === CENTER;
+            return <path key={`c${l}`} d={`M${cx - 6} ${cy}H${cx + 6}M${cx} ${cy - 6}V${cy + 6}`} className={on ? 'sk-centre on' : 'sk-centre'} />;
+          })}
+          {/* Symmetry: a dotted line between the pair, marked at its middle. */}
+          {dims.map((d, di) => {
+            if (d.kind !== 'sym' || !dimValid(d, draft)) return null;
+            const [ax, ay] = toPx(...ptAt(d.a)), [bx, by] = toPx(...ptAt(d.b));
+            const one = d.a.loop === d.b.loop && d.a.pt === d.b.pt;
+            return (
+              <g key={`sym${di}`}>
+                {!one && <path d={`M${ax} ${ay}L${bx} ${by}`} className="sk-dim-ext" />}
+                <text x={(ax + bx) / 2} y={(ay + by) / 2 - 6} className="sk-mark">
+                  {one ? `在${d.axis === 'y' ? ' Y' : ' X'} 軸` : d.axis === 'y' ? '⇆ 對稱' : '⇅ 對稱'}
+                </text>
+              </g>
+            );
+          })}
           {/* Distances between points (or to the origin). */}
           {dims.map((d, di) => {
             if ((d.kind !== 'dx' && d.kind !== 'dy' && d.kind !== 'dist') || !dimValid(d, draft)) return null;
