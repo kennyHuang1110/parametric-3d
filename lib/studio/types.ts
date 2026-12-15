@@ -10,6 +10,7 @@ import type { VarDef } from '../expr';
 import { normalizeValues, type Values } from '../template';
 import { SHAPE_SCHEMAS } from './schemas';
 import { cleanDims, rectLoop, type Dim, type Loop } from './sketch';
+import { ROLE_LABELS, type ImageShape, type RegionPick } from './image-body';
 
 export type Vec3 = [number, number, number];
 export type Op = 'add' | 'cut' | 'intersect';
@@ -37,7 +38,8 @@ export type Shape =
       angle: number;
     }
   | { kind: 'mesh'; ref: string; repair: 'auto' | 'rebuild'; detail: number }
-  | { kind: 'template'; templateId: string; values: Values };
+  | { kind: 'template'; templateId: string; values: Values }
+  | ImageShape;
 
 export type ShapeKind = Shape['kind'];
 
@@ -95,6 +97,7 @@ export const SHAPE_LABELS: Record<ShapeKind, string> = {
   sketch: '草圖',
   mesh: '匯入模型',
   template: '模板',
+  image: '圖片',
 };
 
 export const OP_LABELS: Record<Op, string> = { add: '加', cut: '挖', intersect: '交集' };
@@ -121,6 +124,12 @@ export function defaultShape(kind: ShapeKind): Shape {
       return { kind, ref: '', repair: 'auto', detail: 160 };
     case 'template':
       return { kind, templateId: 'storage-box', values: {} };
+    case 'image':
+      return {
+        kind, src: '', threshold: 50, invert: false, smooth: 0.1, width: 50,
+        base: 'outline', margin: 2.5, baseH: 2.4, reliefH: 1.2, engraveD: 0.6, hole: 4,
+        inkRole: 'part', reliefColor: '#f2c14e', regions: [],
+      };
   }
 }
 
@@ -232,6 +241,14 @@ function cleanShape(raw: Shape): Shape {
   }
   const fields = normalizeValues(SHAPE_SCHEMAS[kind], raw as unknown as Partial<Values>);
   const s = { ...defaultShape(kind), ...fields } as Shape;
+  if (s.kind === 'image') {
+    const picks = (raw as Partial<ImageShape>).regions;
+    const regions: RegionPick[] = (Array.isArray(picks) ? picks : [])
+      .filter((r) => r && Array.isArray(r.at) && r.at.length === 2 && r.at.every((c) => fin(c) && c >= 0 && c <= 1) && own(ROLE_LABELS, r.role))
+      .slice(0, 500)
+      .map((r) => ({ at: [r.at[0], r.at[1]], role: r.role }));
+    return { ...s, regions };
+  }
   if (s.kind !== 'sketch') return s;
   const r = raw as Partial<Extract<Shape, { kind: 'sketch' }>>;
   // Dropping a bad point or loop renumbers the rest: then the constraints can't be trusted.

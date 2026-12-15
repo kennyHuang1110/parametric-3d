@@ -5,15 +5,16 @@ import opentype, { type Font } from 'opentype.js';
 import { getTemplate } from '@/templates';
 import { DEFAULT_FONT, FONTS } from './fonts';
 import { textToCrossSection } from './text';
-import { normalizeValues, type TextOptions, type Values } from './template';
+import { isImageValue, normalizeValues, type TextOptions, type Values } from './template';
 import type { GrayImage } from './image';
 import { getMesh } from './mesh-store';
 import { MeshImportError, parseMeshFile } from './mesh-import';
 import { parseMeshValue, type RawMesh } from './template';
 import { analyzeParts, type CheckOptions, type MeshLike } from './analysis';
 import { buildScene as evalScene, type StepNote } from './studio/build';
+import { imageLayout, type ImageShape } from './studio/image-body';
 import type { Project } from './studio/types';
-import type { AnalysisResult, BuildResult, GeometryApi, MeshPart, SceneMesh, ScenePart, SceneResult } from './geometry-types';
+import type { AnalysisResult, BuildResult, GeometryApi, ImageRegionsResult, MeshPart, SceneMesh, ScenePart, SceneResult } from './geometry-types';
 
 type Deletable = { delete(): void; isDeleted?(): boolean };
 
@@ -361,6 +362,27 @@ async function buildScene(project: Project, focus?: string | null): Promise<Scen
       notes.push(`「${b.name}」：${e instanceof Error ? e.message : String(e)}`);
     }
   }
+  // Pictures: image bodies and templates' image params.
+  const pictures: Record<string, GrayImage> = {};
+  for (const b of project.bodies) {
+    const srcs: string[] = [];
+    if (b.shape.kind === 'image' && b.shape.src) srcs.push(b.shape.src);
+    if (b.shape.kind === 'template') {
+      const t = getTemplate(b.shape.templateId);
+      for (const [k, def] of Object.entries(t?.params ?? {})) {
+        const v = b.shape.values[k];
+        if (def.type === 'image' && typeof v === 'string' && isImageValue(v)) srcs.push(v);
+      }
+    }
+    for (const src of srcs) {
+      if (pictures[src]) continue;
+      try {
+        pictures[src] = await decodeImage(src);
+      } catch {
+        notes.push(`「${b.name}」：圖片無法解碼`);
+      }
+    }
+  }
   const text = (str: string, opts: TextOptions) => {
     const font = loaded.get(opts.font ?? DEFAULT_FONT);
     if (!font) throw new Error(`字型未載入：${opts.font}`);
@@ -372,7 +394,12 @@ async function buildScene(project: Project, focus?: string | null): Promise<Scen
     const v = normalizeValues(t.params, values);
     const verdict = t.validate?.(v as never) ?? true;
     if (verdict !== true) throw new Error(verdict);
-    const out = t.build({ v: v as never, M, text, images: {}, meshes: {} });
+    const imgs: Record<string, GrayImage> = {};
+    for (const [k, def] of Object.entries(t.params)) {
+      const src = v[k];
+      if (def.type === 'image' && typeof src === 'string' && pictures[src]) imgs[k] = pictures[src];
+    }
+    const out = t.build({ v: v as never, M, text, images: imgs, meshes: {} });
     return M.Manifold.union(out.parts.map((p) => p.solid));
   };
 
@@ -385,7 +412,7 @@ async function buildScene(project: Project, focus?: string | null): Promise<Scen
   let error: string | null = null;
   const created = track(() => {
     try {
-      const out = evalScene(project, { M, text, meshes: meshesByRef, template }, focus);
+      const out = evalScene(project, { M, text, meshes: meshesByRef, template, images: pictures }, focus);
       ref = out.ref;
       steps = out.steps;
       notes.push(...out.notes);
@@ -444,5 +471,28 @@ async function buildScene(project: Project, focus?: string | null): Promise<Scen
   return Comlink.transfer(result, [...parts, ...tools, ...local].flatMap((p) => [p.positions.buffer, p.indices.buffer]));
 }
 
-const api: GeometryApi = { build, analyze, buildScene };
+/** An image body's regions and their roles, for the region picker. */
+async function imageRegions(shape: ImageShape): Promise<ImageRegionsResult> {
+  const { M, track } = await loadManifold();
+  let img: GrayImage | undefined;
+  if (shape.src) {
+    try {
+      img = await decodeImage(shape.src);
+    } catch {
+      return { ok: false, error: '圖片無法解碼' };
+    }
+  }
+  let result: ImageRegionsResult = { ok: false, error: '' };
+  const created = track(() => {
+    try {
+      result = { ok: true, layout: imageLayout(M, img, shape) };
+    } catch (e) {
+      result = { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+  freeAll(created);
+  return result;
+}
+
+const api: GeometryApi = { build, analyze, buildScene, imageRegions };
 Comlink.expose(api);

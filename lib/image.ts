@@ -158,3 +158,22 @@ export function sampleHeart(): GrayImage {
     return inside ? 0 : 1;
   });
 }
+
+/** Dark leaf with a stem and light veins (one connected vein network inside it): image-body sample. */
+export function sampleLeaf(): GrayImage {
+  return makeImage(240, 200, (u, v) => {
+    const X = (u - 0.5) / 0.32, Y = (0.47 - v) / 0.42;
+    const half = Math.abs(Y) < 1 ? Math.pow(Math.cos((Y * Math.PI) / 2), 0.8) * (1 - 0.15 * Y) : 0;
+    const stem = Math.abs(X) < 0.045 && Y > -1.3 && Y <= -0.9;
+    if (!(Math.abs(X) < half) && !stem) return 1;
+    if (stem) return 0.1;
+    // Midrib, and side veins running up and out from it; all stop short of the edge.
+    const midrib = Math.abs(X) < 0.04 && Y > -0.88 && Y < 0.8;
+    let side = false;
+    for (const y0 of [-0.62, -0.36, -0.1, 0.16, 0.42]) {
+      const t = Y - y0 - 0.55 * Math.abs(X);
+      if (Math.abs(t) < 0.035 && Math.abs(X) < 0.72 * half) side = true;
+    }
+    return midrib || side ? 0.95 : 0.12;
+  });
+}

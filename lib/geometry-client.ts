@@ -2,7 +2,8 @@
 
 import * as Comlink from 'comlink';
 import type { CheckOptions } from './analysis';
-import type { AnalysisResult, BuildResult, GeometryApi, SceneResult } from './geometry-types';
+import type { AnalysisResult, BuildResult, GeometryApi, ImageRegionsResult, SceneResult } from './geometry-types';
+import type { ImageShape } from './studio/image-body';
 import type { Project } from './studio/types';
 import type { Values } from './template';
 
@@ -113,4 +114,9 @@ export function analyzeBuild(buildId: number, opts: CheckOptions): Promise<Analy
 /** One-off build that leaves the preview's cached mesh alone (batch export). */
 export function buildOnce(id: string, values: Values): Promise<BuildResult> {
   return call<BuildResult>((a) => a.build(id, values, { cache: false }));
+}
+
+/** An image body's regions for the region picker. */
+export function imageRegions(shape: ImageShape): Promise<ImageRegionsResult> {
+  return call<ImageRegionsResult>((a) => a.imageRegions(shape));
 }

@@ -3,6 +3,7 @@
  * (number fields, sliders, selects, the model-file field).
  */
 import { p, type ParamSchema, type Values } from '../template';
+import { ROLE_LABELS } from './image-body';
 import { NO_FINISH, type Body, type Finish, type Pattern, type Shape, type ShapeKind, type Vec3 } from './types';
 
 const len = (label: string, def: number, min = 0.2, max = 320) => p.number({ label, unit: 'mm', min, max, step: 0.5, default: def });
@@ -54,6 +55,31 @@ export const SHAPE_SCHEMAS: Record<ShapeKind, ParamSchema> = {
     detail: p.integer({ label: '重建細緻度', min: 60, max: 320, default: 160, help: '需要重建時，最長邊切成幾格；又大又方的模型會自動降一點，避免記憶體不足。' }),
   },
   template: {},
+  image: {
+    src: p.image({ label: '圖片', help: '深色（或不透明）的部分是圖形；沒上傳時用內建的葉子。黑白分明的圖最好。' }),
+    threshold: p.number({ label: '門檻', unit: '%', min: 5, max: 95, step: 1, default: 50, help: '深淺超過這個比例才算圖形。有雜點就調高，細線斷掉就調低。' }),
+    invert: p.boolean({ label: '反相（淺色變圖形）', default: false }),
+    smooth: p.number({ label: '平滑', unit: 'mm', min: 0, max: 1, step: 0.05, default: 0.1, help: '輪廓的容許誤差，越大鋸齒越少、細節也越少。' }),
+    width: len('寬度', 50, 5, 320),
+    base: p.select({
+      label: '底板', default: 'outline',
+      options: [
+        { value: 'outline', label: '沿外輪廓做底板' },
+        { value: 'none', label: '不要底板（只有凸起的區塊）' },
+      ],
+    }),
+    margin: { ...len('底板外擴', 2.5, 0, 20), visibleIf: (v) => v.base === 'outline', help: '底板比圖形多出來的寬度，也會把相鄰的小塊連起來。' },
+    baseH: { ...len('底板厚', 2.4, 0.4, 50), visibleIf: (v) => v.base === 'outline' },
+    reliefH: len('浮雕高度', 1.2, 0.2, 50),
+    engraveD: { ...len('凹刻深度', 0.6, 0.2, 50), visibleIf: (v) => v.base === 'outline', help: '底板至少留 0.4 mm。' },
+    hole: { ...p.number({ label: '吊環孔徑', unit: 'mm', min: 0, max: 20, step: 0.5, default: 4, help: '0 = 不要吊環。吊環接在外輪廓最上方。' }), visibleIf: (v) => v.base === 'outline' },
+    inkRole: p.select({
+      label: '沒點選的深色區塊', default: 'part',
+      options: (['part', 'raise', 'flat', 'engrave', 'cut'] as const).map((value) => ({ value, label: ROLE_LABELS[value] })),
+      help: '淺色、被圖形圍起來的區塊（像葉脈、字的內圈）預設是平的。點下面的預覽可以一塊一塊改。',
+    }),
+    reliefColor: p.color({ label: '另一色', default: '#f2c14e' }),
+  },
 };
 
 export function shapeValues(s: Shape): Values {

@@ -12,6 +12,8 @@ import { repairMesh } from '../mesh-repair';
 import { sketchSection } from './sketch';
 import { finishActive, finishedSolid } from './finish';
 import type { Body, Project, Shape } from './types';
+import { imageSolids } from './image-body';
+import type { GrayImage } from '../image';
 
 export interface SceneDeps {
   M: ManifoldToplevel;
@@ -20,6 +22,8 @@ export interface SceneDeps {
   meshes: Record<string, RawMesh>;
   /** A template's parts unioned, or throws. */
   template: (id: string, values: Values) => Manifold;
+  /** Decoded pictures by their data URL (image bodies; missing = the built-in sample). */
+  images?: Record<string, GrayImage>;
 }
 
 export interface SceneOut {
@@ -72,8 +76,15 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
       }
     }
     let local: Manifold;
+    // Image bodies can carry a second-colour part, placed and kept with the body.
+    let relief: Manifold | null = null;
     try {
-      if (finishActive(b.finish)) {
+      if (b.shape.kind === 'image') {
+        const r = imageSolids(M, deps.images?.[b.shape.src], b.shape);
+        // imageSolids returns at least one of the two.
+        local = (r.main ?? r.relief)!;
+        relief = r.main ? r.relief : null;
+      } else if (finishActive(b.finish)) {
         const r = finishedSolid(b.shape, b.finish, deps, () => shapeSolid(b.shape, deps));
         local = r.solid;
         if (r.note) out.notes.push(`「${b.name}」：${r.note}`);
@@ -84,13 +95,15 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
       warn(b, msg, 'error');
       continue;
     }
-    out.local.push({ bodyId: b.id, solid: local });
+    out.local.push({ bodyId: b.id, solid: relief ? local.add(relief) : local });
     if (b.hidden) continue;
     if (local.isEmpty()) {
       warn(b, '形狀是空的');
       continue;
     }
-    const solid = place(M, local, b);
+    const placedMain = place(M, local, b);
+    const placedRelief = relief ? place(M, relief, b) : null;
+    const solid = placedRelief ? placedMain.add(placedRelief) : placedMain;
     const box = solid.boundingBox() as Box;
 
     if (b.op === 'add') {
@@ -98,7 +111,10 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
         if (boxesMeet(box, c.box) && solid.intersect(c.solid).volume() > TOUCH) warn(b, `把「${c.name}」挖掉的地方填回去了`);
       }
       parts = parts.map((p) => ({ ...p, solid: p.solid.subtract(solid) }));
-      parts.push({ bodyId: b.id, name: b.name, color: b.color, solid });
+      if (placedRelief && b.shape.kind === 'image') {
+        parts.push({ bodyId: b.id, name: b.name, color: b.color, solid: placedMain });
+        parts.push({ bodyId: b.id, name: `${b.name}・另一色`, color: b.shape.reliefColor, solid: placedRelief });
+      } else parts.push({ bodyId: b.id, name: b.name, color: b.color, solid });
     } else {
       out.tools.push({ bodyId: b.id, name: b.name, op: b.op, solid });
       if (!parts.length) {
@@ -218,6 +234,10 @@ export function shapeSolid(s: Shape, deps: SceneDeps): Manifold {
     }
     case 'template':
       return cached(M, `tpl|${s.templateId}|${JSON.stringify(s.values)}`, () => deps.template(s.templateId, s.values));
+    case 'image': {
+      const r = imageSolids(M, deps.images?.[s.src], s);
+      return r.main && r.relief ? r.main.add(r.relief) : (r.main ?? r.relief)!;
+    }
   }
 }
 

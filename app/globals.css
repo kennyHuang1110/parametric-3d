@@ -323,3 +323,9 @@ input.formula { color: var(--accent); font-family: ui-monospace, monospace; }
 .sketch-dims input { width: 64px; min-width: 0; }
 .sketch-dims .unit { color: var(--muted); font-size: 12px; }
 .sketch-warn { margin: 0 0 10px; padding: 6px 8px; font-size: 12px; border-radius: 6px; background: rgba(240, 185, 74, 0.15); border: 1px solid var(--warn); color: #ffe7b8; }
+.region-picker { display: grid; gap: 8px; margin: 4px 0 10px; }
+.region-svg { width: 100%; max-height: 260px; background: repeating-conic-gradient(#2a2d33 0 25%, #23262b 0 50%) 0 0 / 16px 16px; border: 1px solid var(--line); border-radius: 8px; cursor: crosshair; }
+.region-svg path:hover { filter: brightness(1.25); }
+.region-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--muted); }
+.region-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.region-legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; border: 1px solid var(--line); }

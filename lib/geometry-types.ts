@@ -2,6 +2,9 @@ import type { CheckOptions, PartAnalysis } from './analysis';
 import type { Values } from './template';
 import type { Op, Project } from './studio/types';
 import type { StepNote } from './studio/build';
+import type { ImageLayout, ImageShape } from './studio/image-body';
+
+export type ImageRegionsResult = { ok: true; layout: ImageLayout } | { ok: false; error: string };
 
 export interface MeshPart {
   name: string;
@@ -63,6 +66,8 @@ export interface GeometryApi {
   build(templateId: string, values: Values, opts?: { cache?: boolean }): Promise<BuildResult>;
   /** Printability checks on the last cached build; null if a newer build replaced it. */
   analyze(buildId: number, opts: CheckOptions): Promise<AnalysisResult | null>;
+  /** An image body's regions (mm) and roles, for picking. */
+  imageRegions(shape: ImageShape): Promise<ImageRegionsResult>;
 }
 
 /** Bounding-box size of each printable object (parts grouped by `object`). */

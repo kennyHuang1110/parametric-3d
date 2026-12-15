@@ -21,6 +21,7 @@ import { measureDetail, measureText, type Section } from '@/lib/studio/section';
 import { normalizeProject, OP_LABELS, SHAPE_LABELS, type Body, type Op, type ShapeKind, type Vec3 } from '@/lib/studio/types';
 import { rectLoop } from '@/lib/studio/sketch';
 import SketchEditor from './SketchEditor';
+import RegionPicker from './RegionPicker';
 import {
   COPY_SCHEMA,
   FINISH_SCHEMA,
@@ -47,7 +48,7 @@ const StudioViewer = dynamic(() => import('./StudioViewer'), {
 type Printer = { id: string; name: string; bed: [number, number, number] };
 const PRINTER = (printers as Printer[])[0];
 
-const ADDABLE: ShapeKind[] = ['box', 'cylinder', 'cone', 'sphere', 'torus', 'text', 'sketch', 'mesh'];
+const ADDABLE: ShapeKind[] = ['box', 'cylinder', 'cone', 'sphere', 'torus', 'text', 'sketch', 'mesh', 'image'];
 // Templates that make sense as a building block (mesh-prep has its own file field).
 const TEMPLATE_CHOICES = templates.filter((t) => t.id !== 'mesh-prep');
 
@@ -708,8 +709,16 @@ function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars:
             schema={SHAPE_SCHEMAS[shape.kind]}
             values={shapeValues(shape)}
             formulas={fx('shape')}
-            onChange={(k, v) => s.update(id, manual('shape', k, { shape: withShapeValue(shape, k, v) }), `shape:${k}`)}
+            onChange={(k, v) => {
+              let next = withShapeValue(shape, k, v);
+              // Picks are points in the old picture: a new picture starts fresh.
+              if (next.kind === 'image' && k === 'src') next = { ...next, regions: [] };
+              s.update(id, manual('shape', k, { shape: next }), `shape:${k}`);
+            }}
           />
+          {shape.kind === 'image' && (
+            <RegionPicker shape={shape} color={body.color} onChange={(regions) => s.update(id, { shape: { ...shape, regions } })} />
+          )}
         </>
       )}
 
@@ -723,7 +732,7 @@ function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars:
           onChange={(k, v) => s.update(id, manual('place', k, withPlaceValue(body, k, Number(v))), `place:${k}`)}
         />
       </fieldset>
-      {shape.kind !== 'mesh' && shape.kind !== 'template' && (
+      {shape.kind !== 'mesh' && shape.kind !== 'template' && shape.kind !== 'image' && (
         <fieldset className="param-group">
           <legend>抽殼與邊緣</legend>
           <ParamPanel idPrefix="finish-" schema={FINISH_SCHEMA} values={finishValues(body)} formulas={fx('finish')} onChange={(k, v) => s.update(id, manual('finish', k, withFinishValue(body, k, v)), `finish:${k}`)} />
