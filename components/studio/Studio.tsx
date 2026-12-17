@@ -36,7 +36,7 @@ import {
   withPlaceValue,
   withShapeValue,
 } from '@/lib/studio/schemas';
-import printers from '@/config/printers.json';
+import { loadPrinter, PRINTERS, printerById, savePrinterId, type Printer } from '@/lib/printers';
 import ParamPanel, { type Formulas } from '../ParamPanel';
 import PrintPanel from '../PrintPanel';
 import ColorPanel from './ColorPanel';
@@ -50,8 +50,6 @@ const StudioViewer = dynamic(() => import('./StudioViewer'), {
   loading: () => <div className="viewer-loading">載入 3D 預覽…</div>,
 });
 
-type Printer = { id: string; name: string; bed: [number, number, number] };
-const PRINTER = (printers as Printer[])[0];
 
 const ADDABLE: ShapeKind[] = ['box', 'cylinder', 'cone', 'sphere', 'torus', 'text', 'sketch', 'mesh', 'image'];
 // Templates that make sense as a building block (mesh-prep has its own file field).
@@ -93,6 +91,12 @@ export default function Studio() {
   sketchingRef.current = !!sketching || picking;
   const sketchBody = project.bodies.find((b) => b.id === sketching && b.shape.kind === 'sketch') ?? null;
   const [print, setPrint] = useState<PrintSettings>(() => normalizePrint(readJson('p3d:print') ?? {}));
+  // The printer picked on any page (template editor or here); the bed, the checks and the batch all use it.
+  const [printer, setPrinter] = useState<Printer>(() => loadPrinter().printer);
+  useEffect(() => {
+    const { note } = loadPrinter();
+    if (note) setFileMsg(note);
+  }, []);
   const fileRef = useRef<HTMLInputElement>(null);
   const [fileMsg, setFileMsg] = useState<string | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
@@ -227,7 +231,7 @@ export default function Studio() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const overBed = !!stats && stats.size.some((v, i) => v > PRINTER.bed[i] + 1e-6);
+  const overBed = !!stats && stats.size.some((v, i) => v > printer.bed[i] + 1e-6);
   const plan = project.colors;
   const bands = useMemo(() => (plan?.mode === 'height' && plan.changes.length ? colorBands(plan) : null), [plan]);
   const bandLayers = useMemo(() => (bands && plan ? bands.map((b) => (Number.isFinite(b.z0) ? layerFrom(plan, b.z0) : 1)) : []), [bands, plan]);
@@ -324,6 +328,24 @@ export default function Studio() {
           ← 模板庫
         </Link>
         <h1>自由設計</h1>
+        <label className="printer">
+          <span>印表機</span>
+          <select
+            value={printer.id}
+            onChange={(e) => {
+              const next = printerById(e.target.value);
+              if (!next) return;
+              setPrinter(next);
+              savePrinterId(next.id);
+            }}
+          >
+            {PRINTERS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="studio-top-actions">
           <button type="button" className="secondary" onClick={s.undo} disabled={!s.past.length} title="Ctrl+Z">
             復原
@@ -463,7 +485,7 @@ export default function Studio() {
             writeJson('p3d:print', p);
           }}
           overBed={overBed}
-          printerName={PRINTER.name}
+          printerName={printer.name}
           showMarks={showMarks}
           onShowMarksChange={setShowMarks}
           onFocus={(it) => {
@@ -489,7 +511,7 @@ export default function Studio() {
             }}
             mode={s.mode}
             snap={s.snap}
-            bed={PRINTER.bed}
+            bed={printer.bed}
             overBed={overBed}
             fitKey={fitKey}
             marks={showMarks && analysis?.buildId === buildId ? analysis.parts : null}
@@ -632,7 +654,7 @@ export default function Studio() {
           </div>
         ) : overBed ? (
           <div className="banner banner-warn" role="status">
-            超出 {PRINTER.name} 的成型範圍
+            超出 {printer.name} 的成型範圍
           </div>
         ) : null}
 
@@ -669,7 +691,7 @@ export default function Studio() {
           </div>
         </div>
       </main>
-      {batchOpen && <StudioBatchDialog project={project} bed={PRINTER.bed} printerName={PRINTER.name} onClose={() => setBatchOpen(false)} />}
+      {batchOpen && <StudioBatchDialog project={project} bed={printer.bed} printerName={printer.name} onClose={() => setBatchOpen(false)} />}
     </div>
   );
 }

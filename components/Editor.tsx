@@ -12,7 +12,7 @@ import { hashValues, safeFileName } from '@/lib/names';
 import { downloadBlob, toBinaryStl } from '@/lib/export/stl';
 import { to3mf } from '@/lib/export/threemf';
 import { captureCanvas, fetchPresets, uploadThumbnail, type PresetInfo } from '@/lib/presets-client';
-import printers from '@/config/printers.json';
+import { loadPrinter, PRINTERS, savePrinterId } from '@/lib/printers';
 import ParamPanel from './ParamPanel';
 import PresetBar from './PresetBar';
 import PrintPanel from './PrintPanel';
@@ -24,8 +24,6 @@ const Viewer = dynamic(() => import('./Viewer'), {
   loading: () => <div className="viewer-loading">載入 3D 預覽…</div>,
 });
 
-type Printer = { id: string; name: string; bed: [number, number, number] };
-const PRINTERS = printers as Printer[];
 
 const store = {
   get<T>(key: string): T | null {
@@ -101,8 +99,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
         const savedPreset = store.get<string>(presetKey);
         if (savedPreset && list.some((p) => p.name === savedPreset)) setPresetName(savedPreset);
       }
-      const savedPrinter = store.get<string>('p3d:printer');
-      if (savedPrinter && PRINTERS.some((p) => p.id === savedPrinter)) setPrinterId(savedPrinter);
+      setPrinterId(loadPrinter().printer.id);
       setPrint(normalizePrint(store.get<Partial<PrintSettings>>('p3d:print')));
       setLoaded(true);
     })();
@@ -239,7 +236,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
             value={printerId}
             onChange={(e) => {
               setPrinterId(e.target.value);
-              store.set('p3d:printer', e.target.value);
+              savePrinterId(e.target.value);
             }}
           >
             {PRINTERS.map((p) => (
