@@ -2,7 +2,7 @@
 
 import * as Comlink from 'comlink';
 import type { CheckOptions } from './analysis';
-import type { AnalysisResult, BuildResult, GeometryApi, ImageRegionsResult, MeshPart, SceneResult } from './geometry-types';
+import type { AnalysisResult, BandInput, BuildResult, GeometryApi, ImageRegionsResult, MeshPart, SceneResult } from './geometry-types';
 import type { ImageShape } from './studio/image-body';
 import type { ColorPlan } from './studio/colors';
 import type { Project } from './studio/types';
@@ -83,8 +83,12 @@ export function createBuilder(onResult: (r: BuildResult) => void) {
   };
 }
 
-/** Latest-wins queue for free-form design builds (same idea as createBuilder). */
-export function createSceneBuilder(onResult: (r: SceneResult) => void) {
+/**
+ * Latest-wins queue for free-form design builds (same idea as createBuilder).
+ * `more` is true when a newer request is already waiting, so this result is
+ * not the latest project: show it, but don't treat the scene as settled.
+ */
+export function createSceneBuilder(onResult: (r: SceneResult, more: boolean) => void) {
   let running = false;
   let pending: { project: Project; focus: string | null } | null = null;
   async function pump() {
@@ -93,9 +97,10 @@ export function createSceneBuilder(onResult: (r: SceneResult) => void) {
     const job = pending;
     pending = null;
     try {
-      onResult(await call<SceneResult>((a) => a.buildScene(job.project, job.focus)));
+      const r = await call<SceneResult>((a) => a.buildScene(job.project, job.focus));
+      onResult(r, pending !== null);
     } catch (e) {
-      onResult({ ok: false, error: e instanceof Error ? e.message : String(e) });
+      onResult({ ok: false, error: e instanceof Error ? e.message : String(e) }, pending !== null);
     } finally {
       running = false;
       void pump();
@@ -123,8 +128,8 @@ export function imageRegions(shape: ImageShape): Promise<ImageRegionsResult> {
 }
 
 /** Parts cut into colour-by-height bands (copies are sent: the caller keeps its parts). */
-export function bandParts(parts: { positions: Float32Array; indices: Uint32Array }[], plan: ColorPlan): Promise<MeshPart[]> {
-  return call<MeshPart[]>((a) => a.bandParts(parts.map((p) => ({ positions: p.positions.slice(), indices: p.indices.slice() })), plan));
+export function bandParts(parts: BandInput[], plan: ColorPlan): Promise<MeshPart[]> {
+  return call<MeshPart[]>((a) => a.bandParts(parts.map((p) => ({ positions: p.positions.slice(), indices: p.indices.slice(), object: p.object, objectName: p.objectName })), plan));
 }
 
 /** One-off scene build that leaves the preview's cached mesh alone (studio batch). */

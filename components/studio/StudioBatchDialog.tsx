@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { strToU8, zipSync } from 'fflate';
 import { bandParts, buildSceneOnce } from '@/lib/geometry-client';
-import type { MeshPart } from '@/lib/geometry-types';
+import { objectSizes, type MeshPart } from '@/lib/geometry-types';
 import { toCsv } from '@/lib/csv';
 import { downloadBlob, toBinaryStl } from '@/lib/export/stl';
 import { to3mf } from '@/lib/export/threemf';
 import { tplSchema } from '@/lib/studio/store';
 import { batchColumns, parseStudioBatch, studioBatchTemplate } from '@/lib/studio/batch';
+import { exportGate } from '@/lib/studio/export-gate';
 import type { Project } from '@/lib/studio/types';
 
 interface RowResult {
@@ -43,7 +44,7 @@ export default function StudioBatchDialog({
   const [error, setError] = useState<string | null>(null);
   const cancelled = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const { vars, texts } = batchColumns(project);
+  const { vars, texts, conflicts } = batchColumns(project);
   const plan = project.colors;
   const byHeight = plan?.mode === 'height' && plan.changes.length > 0;
 
@@ -77,11 +78,19 @@ export default function StudioBatchDialog({
         if (!r.ok) {
           out.push({ line: row.line, name: row.name, status: 'error', messages: [r.error], parts: [] });
         } else {
-          const name = (id: string) => row.project.bodies.find((b) => b.id === id)?.name ?? '?';
-          const errors = r.steps.filter((n) => n.level === 'error').map((n) => `「${name(n.bodyId)}」：${n.msg}`);
-          const warns = [...row.warnings, ...r.steps.filter((n) => n.level === 'warn').map((n) => `「${name(n.bodyId)}」：${n.msg}`)];
-          if (!r.parts.length) errors.push('模型是空的');
-          if (r.stats.size.some((v, k) => v > bed[k] + 1e-6)) warns.push(`超出 ${printerName} 的成型範圍`);
+          // Same rule as the studio's export buttons (formula errors were caught when the row was parsed).
+          const gate = exportGate({
+            busy: false,
+            error: null,
+            partial: false,
+            partCount: r.parts.length,
+            steps: r.steps,
+            formulaErrors: [],
+            overBed: [...objectSizes(r.parts).values()].some((sz) => sz.some((v, k) => v > bed[k] + 1e-6)) ? printerName : null,
+            name: (id) => row.project.bodies.find((b) => b.id === id)?.name ?? '?',
+          });
+          const errors = gate.blocked;
+          const warns = [...row.warnings, ...gate.warnings];
           out.push({
             line: row.line,
             name: row.name,
@@ -141,8 +150,23 @@ export default function StudioBatchDialog({
           {vars.length > 0 && <>、變數（{vars.join('、')}，可以填數字或公式）</>}
           {texts.length > 0 && <>、文字物件（{texts.map((t) => t.name).join('、')}）</>}。空白的格子沿用目前的值。先按「檢查」看每一列的結果，再打包能用的列。
         </p>
+        {conflicts.length > 0 && (
+          <div className="banner banner-error batch-conflicts" role="alert">
+            <p>欄位名稱有衝突，先在時間軸或變數裡改名再來批次：</p>
+            <ul>
+              {conflicts.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="modal-row">
-          <button type="button" className="secondary" onClick={() => downloadBlob(new Blob([studioBatchTemplate(project, '目前設計')], { type: 'text/csv' }), '自由設計-batch.csv')}>
+          <button
+            type="button"
+            className="secondary"
+            disabled={conflicts.length > 0}
+            onClick={() => downloadBlob(new Blob([studioBatchTemplate(project, '目前設計')], { type: 'text/csv' }), '自由設計-batch.csv')}
+          >
             下載範本 CSV
           </button>
           <button type="button" className="secondary" onClick={() => fileRef.current?.click()} disabled={running}>
@@ -184,7 +208,7 @@ export default function StudioBatchDialog({
             </button>
           ) : (
             <>
-              <button type="button" className="secondary" onClick={() => void check()} disabled={!csv.trim() || running}>
+              <button type="button" className="secondary" onClick={() => void check()} disabled={!csv.trim() || running || conflicts.length > 0}>
                 檢查
               </button>
               {warned > 0 && (

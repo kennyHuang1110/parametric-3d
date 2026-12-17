@@ -1,9 +1,9 @@
 /// <reference lib="webworker" />
 import * as Comlink from 'comlink';
-import type { ManifoldToplevel } from 'manifold-3d';
+import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import opentype, { type Font } from 'opentype.js';
 import { getTemplate } from '@/templates';
-import { DEFAULT_FONT, FONTS } from './fonts';
+import { DEFAULT_FONT, FONTS, parseFontValue } from './fonts';
 import { textToCrossSection } from './text';
 import { isImageValue, normalizeValues, type TextOptions, type Values } from './template';
 import type { GrayImage } from './image';
@@ -15,8 +15,9 @@ import { featureIssues, markIssues, overlapIssues } from './issues';
 import { buildScene as evalScene, type StepNote } from './studio/build';
 import { imageLayout, type ImageShape } from './studio/image-body';
 import { splitBands, type ColorPlan } from './studio/colors';
+import { DEFAULT_OBJECT, partObject } from './studio/objects';
 import type { Project } from './studio/types';
-import type { AnalysisResult, BuildResult, GeometryApi, ImageRegionsResult, MeshPart, SceneMesh, ScenePart, SceneResult } from './geometry-types';
+import type { AnalysisResult, BandInput, BuildResult, GeometryApi, ImageRegionsResult, MeshPart, SceneMesh, ScenePart, SceneResult } from './geometry-types';
 
 type Deletable = { delete(): void; isDeleted?(): boolean };
 
@@ -108,6 +109,21 @@ const fonts = new Map<string, Promise<Font>>();
 function loadFont(id: string) {
   let f = fonts.get(id);
   if (!f) {
+    const imported = parseFontValue(id);
+    if (imported) {
+      // An imported font file: kept in this browser's IndexedDB (and packed into project files).
+      f = getMesh(imported.hash).then((buf) => {
+        if (!buf) throw new Error(`找不到字型「${imported.name}」：它只存在當初匯入的那個瀏覽器，請重新匯入字型檔`);
+        try {
+          return opentype.parse(buf);
+        } catch (e) {
+          throw new Error(`字型「${imported.name}」讀不出來：${e instanceof Error ? e.message : String(e)}`);
+        }
+      });
+      f.catch(() => fonts.delete(id));
+      fonts.set(id, f);
+      return f;
+    }
     const def = FONTS.find((x) => x.id === id);
     if (!def) return Promise.reject(new Error(`未知字型：${id}`));
     f = fetch(new URL(def.url, self.location.origin))
@@ -363,6 +379,7 @@ async function buildScene(project: Project, focus?: string | null, opts?: { cach
     const fontIds = new Set<string>([DEFAULT_FONT]);
     for (const b of project.bodies) {
       if (b.shape.kind === 'template') for (const f of getTemplate(b.shape.templateId)?.fonts ?? []) fontIds.add(f);
+      if (b.shape.kind === 'text' && b.shape.font) fontIds.add(b.shape.font);
     }
     for (const id of fontIds) loaded.set(id, await loadFont(id));
   } catch (e) {
@@ -437,7 +454,7 @@ async function buildScene(project: Project, focus?: string | null, opts?: { cach
           bodyId: p.bodyId,
           name: p.name,
           color: p.color,
-          object: '模型',
+          ...partObject(project, p.bodyId),
           ...meshArrays(p.solid),
           volume: p.solid.volume(),
           area: p.solid.surfaceArea(),
@@ -509,17 +526,26 @@ async function imageRegions(shape: ImageShape): Promise<ImageRegionsResult> {
 }
 
 /** Parts cut into colour-by-height bands, one part per band (for 3MF). */
-async function bandParts(parts: MeshLike[], plan: ColorPlan): Promise<MeshPart[]> {
+async function bandParts(parts: BandInput[], plan: ColorPlan): Promise<MeshPart[]> {
   const { M, track } = await loadManifold();
   const out: MeshPart[] = [];
   let error: string | null = null;
   const created = track(() => {
     try {
-      const solids = parts.map((p) => M.Manifold.ofMesh(new M.Mesh({ numProp: 3, vertProperties: p.positions, triVerts: p.indices })));
-      for (const { band, index, solid } of splitBands(M, solids, plan)) {
-        const lo = Number.isFinite(band.z0) ? band.z0.toFixed(2) : '0';
-        const hi = Number.isFinite(band.z1) ? band.z1.toFixed(2) : '頂';
-        out.push({ name: `第 ${index + 1} 段（Z ${lo}–${hi}）`, color: band.color, object: '模型', ...meshArrays(solid), volume: solid.volume(), area: solid.surfaceArea() });
+      // Each print object is split on its own, so its bands stay one placeable item.
+      const groups = new Map<string, { objectName: string; solids: Manifold[] }>();
+      for (const p of parts) {
+        const key = p.object ?? DEFAULT_OBJECT;
+        if (!groups.has(key)) groups.set(key, { objectName: p.objectName ?? key, solids: [] });
+        groups.get(key)!.solids.push(M.Manifold.ofMesh(new M.Mesh({ numProp: 3, vertProperties: p.positions, triVerts: p.indices })));
+      }
+      for (const [object, g] of groups) {
+        for (const { band, index, solid } of splitBands(M, g.solids, plan)) {
+          const lo = Number.isFinite(band.z0) ? band.z0.toFixed(2) : '0';
+          const hi = Number.isFinite(band.z1) ? band.z1.toFixed(2) : '頂';
+          const seg = `第 ${index + 1} 段（Z ${lo}–${hi}）`;
+          out.push({ name: groups.size > 1 ? `${g.objectName}・${seg}` : seg, color: band.color, object, objectName: g.objectName, ...meshArrays(solid), volume: solid.volume(), area: solid.surfaceArea() });
+        }
       }
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);

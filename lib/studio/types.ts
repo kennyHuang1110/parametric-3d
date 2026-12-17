@@ -7,6 +7,7 @@
  * (z = 0), so a new body sits on the bed and rotates about its base.
  */
 import type { VarDef } from '../expr';
+import { DEFAULT_FONT, isFontId } from '../fonts';
 import { normalizeValues, type Values } from '../template';
 import { SHAPE_SCHEMAS } from './schemas';
 import { cleanDims, rectLoop, type Dim, type Loop } from './sketch';
@@ -22,7 +23,25 @@ export type Shape =
   | { kind: 'cone'; d1: number; d2: number; h: number }
   | { kind: 'sphere'; d: number }
   | { kind: 'torus'; D: number; d: number }
-  | { kind: 'text'; text: string; size: number; depth: number }
+  | {
+      kind: 'text';
+      text: string;
+      size: number;
+      depth: number;
+      /** Built-in font id or an imported font value (font:<hash>/<name>). */
+      font: string;
+      /** Extra space between characters (mm). */
+      spacing: number;
+      /** Thicken strokes by this much (mm; negative thins). */
+      bold: number;
+      /** Bend along a circle of this radius (0 = straight), reading along its top or bottom, turned by arcTurn degrees. */
+      arcR: number;
+      arcSide: 'top' | 'bottom';
+      arcTurn: number;
+      /** Shrink to fit this width (0 = off): spacing first, then size down to minSize. */
+      fitW: number;
+      minSize: number;
+    }
   | {
       kind: 'sketch';
       loops: Loop[];
@@ -79,6 +98,21 @@ export interface Body {
   finish?: Finish;
   /** Fields bound to formulas of the project's variables: "section:key" → formula. */
   exprs?: Record<string, string>;
+  /** The print object (Project.objects) this body's parts belong to; missing = the default object. */
+  object?: string;
+  /** For cut / intersect: which earlier parts it acts on. Missing = every part before it. */
+  targets?: Targets;
+  /** Editing group: dragging one member in the preview moves them all. */
+  group?: string;
+}
+
+/** What a cut or intersect acts on: chosen bodies, or every body of a print object. */
+export type Targets = { kind: 'bodies'; ids: string[] } | { kind: 'object'; id: string };
+
+/** One placeable item in the 3MF: the parts of the bodies that name it. */
+export interface PrintObject {
+  id: string;
+  name: string;
 }
 
 export interface Project {
@@ -88,6 +122,8 @@ export interface Project {
   vars?: VarDef[];
   /** Colour by part (default) or by height. */
   colors?: ColorPlan;
+  /** Named print objects; bodies refer to them by id. */
+  objects?: PrintObject[];
 }
 
 export const SHAPE_LABELS: Record<ShapeKind, string> = {
@@ -120,7 +156,7 @@ export function defaultShape(kind: ShapeKind): Shape {
     case 'torus':
       return { kind, D: 30, d: 6 };
     case 'text':
-      return { kind, text: '你好', size: 10, depth: 2 };
+      return { kind, text: '你好', size: 10, depth: 2, font: DEFAULT_FONT, spacing: 0, bold: 0, arcR: 0, arcSide: 'top', arcTurn: 0, fitW: 0, minSize: 4 };
     case 'sketch':
       return { kind, loops: [rectLoop(30, 20)], dims: [], mode: 'extrude', h: 10, dir: 'up', taper: 100, twist: 0, angle: 360 };
     case 'mesh':
@@ -186,6 +222,9 @@ export function normalizeProject(x: unknown): Project | null {
       mirror: ['none', 'x', 'y', 'z'].includes(b.mirror) ? b.mirror : 'none',
       finish: cleanFinish(b.finish),
       exprs: cleanExprs(b.exprs),
+      object: typeof b.object === 'string' ? b.object.slice(0, 40) : undefined,
+      targets: cleanTargets(b.targets),
+      group: typeof b.group === 'string' && b.group ? b.group.slice(0, 40) : undefined,
     });
   }
   const rawVars = (x as Project).vars;
@@ -196,7 +235,20 @@ export function normalizeProject(x: unknown): Project | null {
         .map((v) => ({ name: v.name.slice(0, 40), expr: v.expr.slice(0, 200) }))
     : [];
   const colors = cleanColors((x as Project).colors);
-  return colors ? { version: 1, bodies, vars, colors } : { version: 1, bodies, vars };
+  const rawObjs = (x as Project).objects;
+  const objects: PrintObject[] = Array.isArray(rawObjs)
+    ? rawObjs
+        .filter((o) => o && typeof o === 'object' && typeof o.id === 'string' && o.id && typeof o.name === 'string')
+        .slice(0, 200)
+        .map((o) => ({ id: o.id.slice(0, 40), name: o.name.slice(0, 40) }))
+    : [];
+  // A body pointing at an object that is not there belongs to the default one.
+  const ids = new Set(objects.map((o) => o.id));
+  for (const b of bodies) if (b.object === undefined || !ids.has(b.object)) delete b.object;
+  const out: Project = { version: 1, bodies, vars };
+  if (colors) out.colors = colors;
+  if (objects.length) out.objects = objects;
+  return out;
 }
 
 /** Own keys only ("toString" is in every object). */
@@ -236,6 +288,19 @@ function cleanPattern(p: unknown): Pattern {
 }
 
 /** A saved shape with every field checked against its schema (numbers in range, known options). */
+type TextShapeFields = Extract<Shape, { kind: 'text' }>;
+
+function cleanTargets(t: unknown): Targets | undefined {
+  if (!t || typeof t !== 'object') return undefined;
+  const x = t as Partial<Targets>;
+  if (x.kind === 'bodies') {
+    const ids = Array.isArray((x as { ids?: unknown }).ids) ? ((x as { ids: unknown[] }).ids.filter((v): v is string => typeof v === 'string') as string[]).slice(0, 500) : [];
+    return { kind: 'bodies', ids };
+  }
+  if (x.kind === 'object' && typeof (x as { id?: unknown }).id === 'string') return { kind: 'object', id: (x as { id: string }).id.slice(0, 40) };
+  return undefined;
+}
+
 function cleanShape(raw: Shape): Shape {
   const kind = raw.kind;
   if (kind === 'template') {
@@ -245,6 +310,8 @@ function cleanShape(raw: Shape): Shape {
   }
   const fields = normalizeValues(SHAPE_SCHEMAS[kind], raw as unknown as Partial<Values>);
   const s = { ...defaultShape(kind), ...fields } as Shape;
+  // The font is not a schema field (its options are dynamic): keep it only when it is a font id.
+  if (s.kind === 'text') return { ...s, font: isFontId((raw as Partial<TextShapeFields>).font) ? (raw as TextShapeFields).font : DEFAULT_FONT };
   if (s.kind === 'image') {
     const picks = (raw as Partial<ImageShape>).regions;
     const regions: RegionPick[] = (Array.isArray(picks) ? picks : [])

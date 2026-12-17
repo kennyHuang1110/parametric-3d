@@ -349,3 +349,48 @@ input.formula { color: var(--accent); font-family: ui-monospace, monospace; }
 .layer-table .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); vertical-align: middle; }
 .change-label { color: #ffe08a; background: rgba(27, 29, 34, 0.85); border: 1px solid rgba(255, 212, 59, 0.5); border-radius: 4px; padding: 1px 6px; font-size: 11px; white-space: nowrap; pointer-events: none; }
 .file-msg { font-size: 12px; max-width: 360px; align-self: center; }
+
+/* Why the export buttons are off (studio HUD). */
+.hud-actions .export-why {
+  font-size: 12px;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  align-self: center;
+}
+
+/* Print-object badge on a timeline row, and the object fieldset. */
+.tree-main .obj-tag {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(79, 143, 216, 0.18));
+  color: var(--accent, #4f8fd8);
+  white-space: nowrap;
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.print-object label.printer { margin-bottom: 8px; }
+.print-object select, .print-object input { flex: 1; min-width: 0; }
+
+.batch-conflicts ul { margin: 6px 0 0 18px; padding: 0; }
+
+.font-picker .font-row { display: flex; gap: 6px; }
+.font-picker select { flex: 1; min-width: 0; }
+
+/* Cut / intersect targets. */
+.tree-main .target-tag { background: rgba(230, 126, 34, 0.18); color: #e67e22; }
+.target-list { list-style: none; margin: 0 0 6px; padding: 0; max-height: 160px; overflow: auto; }
+.target-list li { margin: 2px 0; }
+
+/* Multi-selection and alignment. */
+.studio-tree li.multi > .tree-main { outline: 1px dashed var(--accent); outline-offset: -1px; }
+.tree-main .group-tag { background: rgba(142, 108, 201, 0.2); color: #b79cf0; }
+.align-panel { margin: 0 0 16px; padding: 10px; border: 1px solid var(--border, #2a2f3a); border-radius: 8px; }
+.align-panel h2 { font-size: 13px; margin: 0 0 8px; }
+.align-row { display: flex; align-items: center; gap: 4px; margin: 4px 0; flex-wrap: wrap; }
+.align-row > .muted:first-child { width: 14px; }
+.align-row button { padding: 2px 8px; font-size: 12px; }
+.align-row input[type=number] { width: 64px; }

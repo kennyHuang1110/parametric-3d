@@ -5,7 +5,7 @@ const ok = (n, c, i = '') => { console.log(`${c ? 'ok ' : 'FAIL'} ${n} ${i}`); i
 const coaster = makeBody('cylinder', [], { name: '杯墊', exprs: { 'shape:d': '直徑' } });
 const name = makeBody('text', [coaster], { name: '名字', exprs: { 'shape:size': '字級' } });
 const p = { version: 1, bodies: [coaster, name], vars: [{ name: '直徑', expr: '90' }, { name: '字級', expr: '10' }] };
-ok('columns', JSON.stringify(batchColumns(p)) === JSON.stringify({ vars: ['直徑', '字級'], texts: [{ id: name.id, name: '名字' }] }));
+ok('columns', JSON.stringify(batchColumns(p)) === JSON.stringify({ vars: ['直徑', '字級'], texts: [{ id: name.id, name: '名字' }], conflicts: [] }));
 const tpl = studioBatchTemplate(p, '目前');
 ok('template csv', tpl.includes('檔名,直徑,字級,名字') && tpl.includes('目前,90,10,你好'), JSON.stringify(tpl));
 const csv = `檔名,名字,字級,直徑\nAmy,Amy,,\n,Bob,12,\nC,Carl,abc*2,\nD,Dan,,直徑0\nE,${'很'.repeat(45)},,\nAmy,Amy2,,80+5`;

@@ -7,7 +7,7 @@ import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const dir = fileURLToPath(new URL('./unit/', import.meta.url));
-const loader = fileURLToPath(new URL('./loader.mjs', import.meta.url));
+const loader = new URL('./loader.mjs', import.meta.url).href;
 const only = process.argv.slice(2);
 const files = readdirSync(dir)
   .filter((f) => f.endsWith('.mjs') && (!only.length || only.includes(f.replace(/\.mjs$/, ''))))

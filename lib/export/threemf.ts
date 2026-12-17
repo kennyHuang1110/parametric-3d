@@ -53,7 +53,7 @@ export function to3mf(parts: MeshPart[]): Blob {
       continue;
     }
     const id = nextId++;
-    xml.push(`<object id="${id}" type="model" name="${esc(name)}"><components>`);
+    xml.push(`<object id="${id}" type="model" name="${esc(parts[idxs[0]].objectName ?? name)}"><components>`);
     for (const i of idxs) xml.push(`<component objectid="${meshIds[i]}"/>`);
     xml.push('</components></object>');
     buildItems.push(id);

@@ -48,6 +48,14 @@ export async function putMesh(name: string, buf: ArrayBuffer) {
   return `mesh:${hash}/${clean}`;
 }
 
+/** Store a font file; returns the value a text body keeps (`font:<hash>/<name>`). */
+export async function putFont(name: string, buf: ArrayBuffer) {
+  const hash = await sha256(buf);
+  await tx('readwrite', (s) => s.put(buf, hash));
+  const clean = name.replace(/[\x00-\x1f]/g, '').slice(-200) || 'font';
+  return `font:${hash}/${clean}`;
+}
+
 export function getMesh(hash: string): Promise<ArrayBuffer | undefined> {
   return tx('readonly', (s) => s.get(hash) as IDBRequest<ArrayBuffer | undefined>);
 }
