@@ -11,8 +11,10 @@ export type ImageRegionsResult = { ok: true; layout: ImageLayout } | { ok: false
 export interface MeshPart {
   name: string;
   color: string;
-  /** Parts sharing this name form one multi-part object in 3MF. */
+  /** Parts sharing this key form one multi-part object in 3MF. */
   object: string;
+  /** That object's display name (the key when missing). */
+  objectName?: string;
   /** xyz triplets, already placed on the bed (centred in XY, min Z = 0). */
   positions: Float32Array;
   /** Triangle vertex indices (CCW from outside). */
@@ -73,7 +75,15 @@ export interface GeometryApi {
   /** An image body's regions (mm) and roles, for picking. */
   imageRegions(shape: ImageShape): Promise<ImageRegionsResult>;
   /** Parts cut into colour-by-height bands, one part per band. */
-  bandParts(parts: { positions: Float32Array; indices: Uint32Array }[], plan: ColorPlan): Promise<MeshPart[]>;
+  bandParts(parts: BandInput[], plan: ColorPlan): Promise<MeshPart[]>;
+}
+
+/** What colour-by-height splitting needs from a part: its mesh and which print object it belongs to. */
+export interface BandInput {
+  positions: Float32Array;
+  indices: Uint32Array;
+  object?: string;
+  objectName?: string;
 }
 
 /** Bounding-box size of each printable object (parts grouped by `object`). */

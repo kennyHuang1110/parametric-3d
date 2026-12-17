@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 import { getTemplate } from '@/templates';
 import { applyFormulas } from './formulas';
+import { dropOrphanObjects, newObjectName } from './objects';
 import { emptyProject, makeBody, newId, normalizeProject, type Body, type Project, type ShapeKind } from './types';
 
 /** Template param schemas, for formulas on template fields. */
@@ -16,6 +17,8 @@ export type GizmoMode = 'translate' | 'rotate' | 'scale';
 interface StudioState {
   project: Project;
   selected: string | null;
+  /** Further bodies picked with Ctrl+click (the aligning anchor stays `selected`). */
+  multi: string[];
   past: Project[];
   future: Project[];
   mode: GizmoMode;
@@ -32,11 +35,18 @@ interface StudioState {
   duplicate: (id: string) => void;
   reorder: (id: string, dir: -1 | 1) => void;
   select: (id: string | null) => void;
+  /** Add or remove a body from the multi-selection (Ctrl+click). */
+  toggleMulti: (id: string) => void;
+  /** Put bodies in one editing group (null: take them out of theirs). */
+  setGroup: (ids: string[], group: string | null) => void;
   undo: () => void;
   redo: () => void;
   setMode: (m: GizmoMode) => void;
   setSnap: (s: boolean) => void;
   load: (p: Project) => void;
+  /** Put a body's parts in a print object: an object id, null for the default one, or 'new' to create one. */
+  setObject: (id: string, object: string | null | 'new') => void;
+  renameObject: (object: string, name: string) => void;
 }
 
 function initial(): Project {
@@ -76,6 +86,7 @@ if (typeof window !== 'undefined') {
 export const useStudio = create<StudioState>((set, get) => ({
   project: initial(),
   selected: null,
+  multi: [],
   past: [],
   future: [],
   mode: 'translate',
@@ -111,7 +122,8 @@ export const useStudio = create<StudioState>((set, get) => ({
   remove: (id) => {
     const { project, commit, selected } = get();
     commit({ ...project, bodies: project.bodies.filter((b) => b.id !== id) });
-    if (selected === id) set({ selected: null });
+    if (selected === id) set({ selected: null, multi: [] });
+    else set({ multi: get().multi.filter((x) => x !== id) });
   },
   duplicate: (id) => {
     const { project, commit } = get();
@@ -134,7 +146,25 @@ export const useStudio = create<StudioState>((set, get) => ({
     [bodies[i], bodies[j]] = [bodies[j], bodies[i]];
     commit({ ...project, bodies });
   },
-  select: (id) => set({ selected: id }),
+  select: (id) => set({ selected: id, multi: [] }),
+  toggleMulti: (id) => {
+    const { selected, multi } = get();
+    if (!selected) return set({ selected: id, multi: [] });
+    if (id === selected) {
+      // Dropping the anchor: the next one takes over.
+      return set({ selected: multi[0] ?? null, multi: multi.slice(1) });
+    }
+    set({ multi: multi.includes(id) ? multi.filter((x) => x !== id) : [...multi, id] });
+  },
+  setGroup: (ids, group) => {
+    const { project, commit } = get();
+    const bodies = project.bodies.map((b) => {
+      if (!ids.includes(b.id)) return b;
+      const { group: _old, ...rest } = b;
+      return group ? { ...rest, group } : rest;
+    });
+    commit({ ...project, bodies });
+  },
   undo: () => {
     const { past, project, future } = get();
     if (!past.length) return;
@@ -153,5 +183,25 @@ export const useStudio = create<StudioState>((set, get) => ({
   load: (p) => {
     get().commit(p);
     set({ selected: null });
+  },
+  setObject: (id, object) => {
+    const { project, commit } = get();
+    let objects = project.objects ?? [];
+    let target = object;
+    if (object === 'new') {
+      const o = { id: newId(), name: newObjectName(objects) };
+      objects = [...objects, o];
+      target = o.id;
+    }
+    const bodies = project.bodies.map((b) => {
+      if (b.id !== id) return b;
+      const { object: _old, ...rest } = b;
+      return target ? { ...rest, object: target } : rest;
+    });
+    commit(dropOrphanObjects({ ...project, bodies, objects }));
+  },
+  renameObject: (object, name) => {
+    const { project, commit } = get();
+    commit({ ...project, objects: (project.objects ?? []).map((o) => (o.id === object ? { ...o, name: name.slice(0, 40) } : o)) }, `obj:${object}`);
   },
 }));

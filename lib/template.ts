@@ -108,6 +108,19 @@ export interface TextOptions {
   align?: 'left' | 'center' | 'right';
   /** Extra space between characters, in mm. */
   spacing?: number;
+  /** Thicken the strokes by this many mm after layout (negative thins). */
+  bold?: number;
+  /**
+   * Bend the line along a circle of this radius (mm) centred on the origin:
+   * the glyphs' vertical centre line lies on the circle. 'top' reads along the
+   * top of the circle, 'bottom' along the bottom, upright either way; 'turn'
+   * rotates the whole arc (degrees, counter-clockwise).
+   */
+  arc?: { radius: number; side?: 'top' | 'bottom'; turn?: number };
+  /** Shrink to fit a width (mm): spacing down to minSpacing first, then size down to minSize. */
+  fit?: { width: number; minSize?: number; minSpacing?: number };
+  /** If given, layout remarks are pushed here: missing glyphs, what shrink-to-fit did, what bold merged. */
+  notes?: string[];
 }
 
 export interface BuildContext<S extends ParamSchema> {

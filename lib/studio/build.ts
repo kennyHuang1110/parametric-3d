@@ -87,10 +87,10 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
         local = (r.main ?? r.relief)!;
         relief = r.main ? r.relief : null;
       } else if (finishActive(b.finish)) {
-        const r = finishedSolid(b.shape, b.finish, deps, () => shapeSolid(b.shape, deps));
+        const r = finishedSolid(b.shape, b.finish, deps, () => shapeSolid(b.shape, deps, (m) => warn(b, m)));
         local = r.solid;
         if (r.note) out.notes.push(`「${b.name}」：${r.note}`);
-      } else local = shapeSolid(b.shape, deps);
+      } else local = shapeSolid(b.shape, deps, (m) => warn(b, m));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       out.notes.push(`「${b.name}」：${msg}`);
@@ -124,10 +124,22 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
         warn(b, b.op === 'cut' ? '前面沒有東西可以挖' : '前面沒有東西可以取交集');
         continue;
       }
-      const touched = parts.some((p) => boxesMeet(box, p.solid.boundingBox() as Box));
-      const before = touched ? sumVolume(parts) : 0;
-      parts = parts.map((p) => ({ ...p, solid: b.op === 'cut' ? p.solid.subtract(solid) : p.solid.intersect(solid) }));
-      const after = touched ? sumVolume(parts) : 0;
+      // Which parts it acts on: every earlier part, or the chosen bodies / print object.
+      const sel = selectTargets(project, b, parts);
+      if (sel.error) {
+        warn(b, sel.error, 'error');
+        continue;
+      }
+      const hit = sel.indices;
+      if (!hit.size) {
+        warn(b, '作用對象目前沒有實體（被隱藏，或已被前面的步驟去掉）');
+        continue;
+      }
+      const chosen = parts.filter((_, k) => hit.has(k));
+      const touched = chosen.some((p) => boxesMeet(box, p.solid.boundingBox() as Box));
+      const before = touched ? sumVolume(chosen) : 0;
+      parts = parts.map((p, k) => (hit.has(k) ? { ...p, solid: b.op === 'cut' ? p.solid.subtract(solid) : p.solid.intersect(solid) } : p));
+      const after = touched ? sumVolume(parts.filter((_, k) => hit.has(k))) : 0;
       if (b.op === 'cut') {
         if (!touched || before - after < TOUCH) warn(b, '挖除沒有碰到實體（位置或大小不對？）');
         else if (after < TOUCH) warn(b, '挖掉後什麼都不剩');
@@ -187,7 +199,7 @@ function place(M: ManifoldToplevel, local: Manifold, b: Body): Manifold {
 }
 
 /** A shape in its own frame: footprint centred on the origin, bottom at z = 0. */
-export function shapeSolid(s: Shape, deps: SceneDeps): Manifold {
+export function shapeSolid(s: Shape, deps: SceneDeps, note?: (msg: string) => void): Manifold {
   const { M } = deps;
   const { Manifold, CrossSection } = M;
   const pos = (v: number, what: string) => {
@@ -214,7 +226,17 @@ export function shapeSolid(s: Shape, deps: SceneDeps): Manifold {
       return CrossSection.circle(d / 2, 32).translate([(s.D - d) / 2, 0]).revolve(96).translate([0, 0, d / 2]);
     }
     case 'text': {
-      const cs = deps.text(s.text, { size: pos(s.size, '字級') });
+      const notes: string[] = [];
+      const cs = deps.text(s.text, {
+        size: pos(s.size, '字級'),
+        font: s.font,
+        spacing: s.spacing,
+        bold: s.bold,
+        arc: s.arcR > 0 ? { radius: s.arcR, side: s.arcSide, turn: s.arcTurn } : undefined,
+        fit: s.fitW > 0 ? { width: s.fitW, minSize: s.minSize } : undefined,
+        notes,
+      });
+      for (const n of notes) note?.(n);
       if (cs.isEmpty()) throw new Error('沒有文字');
       return cs.extrude(pos(s.depth, '厚度'));
     }
@@ -265,4 +287,30 @@ function cached(M: ManifoldToplevel, key: string, make: () => Manifold): Manifol
     while (cache.size > 16) cache.delete(cache.keys().next().value!);
   }
   return M.Manifold.ofMesh(new M.Mesh({ numProp: 3, vertProperties: hit.vert, triVerts: hit.tri }));
+}
+
+/**
+ * Indices into `parts` that a cut / intersect acts on (all of them unless the
+ * body names targets), or why it can't act at all: a target that was deleted,
+ * is not an added body, or comes later in the timeline stops the step.
+ */
+function selectTargets(project: Project, b: Body, parts: SceneOut['parts']): { indices: Set<number>; error?: string } {
+  const t = b.targets;
+  if (!t) return { indices: new Set(parts.map((_, k) => k)) };
+  const pick = (ids: Set<string>) => new Set(parts.map((p, k) => (ids.has(p.bodyId) ? k : -1)).filter((k) => k >= 0));
+  if (t.kind === 'object') {
+    if (!project.objects?.some((o) => o.id === t.id)) return { indices: new Set(), error: '作用的列印物件已不存在，請重新指定' };
+    return { indices: pick(new Set(project.bodies.filter((x) => x.object === t.id).map((x) => x.id))) };
+  }
+  if (!t.ids.length) return { indices: new Set(), error: '還沒有指定作用對象' };
+  const order = new Map(project.bodies.map((x, i) => [x.id, i] as const));
+  const me = order.get(b.id) ?? Infinity;
+  for (const id of t.ids) {
+    const i = order.get(id);
+    const x = i === undefined ? undefined : project.bodies[i];
+    if (!x) return { indices: new Set(), error: '作用對象已不存在（被刪掉了），請重新指定' };
+    if (x.op !== 'add') return { indices: new Set(), error: `「${x.name}」不是「加上」的物件，不能當作用對象` };
+    if (i! > me) return { indices: new Set(), error: `「${x.name}」排在它後面，先把它移到前面` };
+  }
+  return { indices: pick(new Set(t.ids)) };
 }

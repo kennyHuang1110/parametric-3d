@@ -22,17 +22,33 @@ export interface StudioBatchRow {
 const NAME_COLUMNS = ['name', '名稱', '檔名'];
 const TEXT_MAX = 40;
 
-/** What a CSV can set: variables, then text bodies (names that aren't also variables). */
-export function batchColumns(p: Project): { vars: string[]; texts: { id: string; name: string }[] } {
+/**
+ * What a CSV can set: variables, then text bodies by name. A name that could
+ * mean two things (a variable and a text body, two text bodies, or the file
+ * name column) is a conflict: it is reported, not silently resolved.
+ */
+export function batchColumns(p: Project): { vars: string[]; texts: { id: string; name: string }[]; conflicts: string[] } {
   const vars = (p.vars ?? []).map((v) => v.name);
+  const conflicts: string[] = [];
+  const reserved = (n: string) => NAME_COLUMNS.includes(n.toLowerCase());
+  for (const v of vars) if (reserved(v)) conflicts.push(`變數「${v}」和檔名欄位同名，請改名`);
   const seen = new Set(vars);
   const texts: { id: string; name: string }[] = [];
+  const dup = new Map<string, number>();
   for (const b of p.bodies) {
-    if (b.shape.kind !== 'text' || seen.has(b.name)) continue;
+    if (b.shape.kind !== 'text') continue;
+    if (vars.includes(b.name)) {
+      conflicts.push(`文字物件「${b.name}」和變數「${b.name}」同名，請改其中一個的名稱`);
+      continue;
+    }
+    if (reserved(b.name)) conflicts.push(`文字物件「${b.name}」和檔名欄位同名，請改名`);
+    dup.set(b.name, (dup.get(b.name) ?? 0) + 1);
+    if (seen.has(b.name)) continue;
     seen.add(b.name);
     texts.push({ id: b.id, name: b.name });
   }
-  return { vars, texts };
+  for (const [name, n] of dup) if (n > 1) conflicts.push(`有 ${n} 個文字物件都叫「${name}」，分不出 CSV 的「${name}」欄要設定哪一個，請改名`);
+  return { vars, texts, conflicts };
 }
 
 /** CSV with the columns and the current values as the first row. */
@@ -57,7 +73,8 @@ export function parseStudioBatch(
 ): { rows: StudioBatchRow[]; error?: string } {
   const table = parseCsv(text);
   if (table.length < 2) return { rows: [], error: 'CSV 至少要有標題列和一列資料' };
-  const { vars, texts } = batchColumns(p);
+  const { vars, texts, conflicts } = batchColumns(p);
+  if (conflicts.length) return { rows: [], error: `欄位名稱有衝突：${conflicts.join('；')}` };
   if (!vars.length && !texts.length) return { rows: [], error: '這個專案沒有變數也沒有文字物件，沒有東西可以換。先在「變數」新增，或加一個文字物件' };
 
   const header = table[0].map((h) => h.trim());

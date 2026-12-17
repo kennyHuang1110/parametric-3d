@@ -35,6 +35,7 @@ async function open(ctx, name) {
       const stamp = (x) => `${x}@${fs.statSync(path.join(dl, x)).mtimeMs}`;
       const before = new Set(fs.readdirSync(dl).filter((x) => x.endsWith('.3mf')).map(stamp));
       await sleep(1100); // a new file in the same minute overwrites the last one: tell them apart by time
+      await page.waitForFunction(() => { const b = [...document.querySelectorAll('.hud-actions button')].find((x) => x.innerText.trim() === '匯出 3MF'); return b && !b.disabled; }, { timeout: 60000 }); // not while a build is still running
       await h.clickText('.hud-actions button', '匯出 3MF');
       for (let i = 0; i < 120 && !fs.readdirSync(dl).some((f) => f.endsWith('.3mf') && !before.has(stamp(f))); i++) await sleep(250);
       const f = fs.readdirSync(dl).find((x) => x.endsWith('.3mf') && !before.has(stamp(x)));
@@ -92,8 +93,10 @@ const B = await open(ctxB, 'B');
 await B.page.waitForSelector('.studio-add-grid button', { timeout: 60000 });
 ok('B starts empty', (await B.page.$$('.studio-tree li')).length === 0);
 await (await B.page.$('input[type=file][accept=".json,application/json"]')).uploadFile(projFile);
-await B.settle(5000);
+// The message clears itself after 6 s: read it as soon as it shows, before the (slow) first build settles.
+await B.page.waitForFunction(() => (document.querySelector('.file-msg')?.innerText ?? '').includes('已開啟'), { timeout: 60000 }).catch(() => {});
 const bMsg = await B.page.$eval('.file-msg', (e) => e.innerText).catch(() => '');
+await B.settle(5000);
 console.log('B msg:', bMsg);
 ok('B: model restored, no missing-file note', (await B.notes()) === '' && bMsg.includes('還原 1 個模型檔'), await B.notes());
 const b3 = await B.read3mf();

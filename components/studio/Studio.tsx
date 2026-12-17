@@ -18,7 +18,7 @@ import { applyFormulas, unbindMoved, type FormulaError } from '@/lib/studio/form
 import type { Vars } from '@/lib/expr';
 import VarsPanel from './VarsPanel';
 import { measureDetail, measureText, type Section } from '@/lib/studio/section';
-import { normalizeProject, OP_LABELS, SHAPE_LABELS, type Body, type Op, type ShapeKind, type Vec3 } from '@/lib/studio/types';
+import { newId, normalizeProject, OP_LABELS, SHAPE_LABELS, type Body, type Op, type Project, type ShapeKind, type Vec3 } from '@/lib/studio/types';
 import { rectLoop } from '@/lib/studio/sketch';
 import SketchEditor from './SketchEditor';
 import RegionPicker from './RegionPicker';
@@ -37,6 +37,12 @@ import {
   withShapeValue,
 } from '@/lib/studio/schemas';
 import { loadPrinter, PRINTERS, printerById, savePrinterId, type Printer } from '@/lib/printers';
+import { exportGate, gateTitle } from '@/lib/studio/export-gate';
+import { DEFAULT_OBJECT, objectName } from '@/lib/studio/objects';
+import { FONTS, FONT_EXTENSIONS, MAX_FONT_BYTES, parseFontValue } from '@/lib/fonts';
+import { alignMoves, distributeMoves, stackMoves, worldBox, type Axis, type Box3, type Edge } from '@/lib/studio/align';
+import { putFont } from '@/lib/mesh-store';
+import { objectSizes } from '@/lib/geometry-types';
 import ParamPanel, { type Formulas } from '../ParamPanel';
 import PrintPanel from '../PrintPanel';
 import ColorPanel from './ColorPanel';
@@ -108,8 +114,9 @@ export default function Studio() {
 
   const build = useMemo(
     () =>
-      createSceneBuilder((r) => {
-        setBusy(false);
+      createSceneBuilder((r, more) => {
+        // Still busy when a newer project is queued: the parts below are not its result.
+        setBusy(more);
         if (r.ok) {
           setParts(r.parts);
           setTools(r.tools);
@@ -231,7 +238,31 @@ export default function Studio() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const overBed = !!stats && stats.size.some((v, i) => v > printer.bed[i] + 1e-6);
+  // Each print object is placed on its own in the slicer, so the bed check is per object.
+  const oversized = useMemo(
+    () =>
+      [...objectSizes(parts)]
+        .filter(([, sz]) => sz.some((v, i) => v > printer.bed[i] + 1e-6))
+        .map(([key]) => parts.find((p) => p.object === key)?.objectName ?? key),
+    [parts, printer.bed],
+  );
+  const overBed = oversized.length > 0;
+  const overBedText = `${objectSizes(parts).size > 1 ? oversized.join('、') + ' ' : ''}超出 ${printer.name} 的成型範圍`;
+  // Whether the parts on screen may be downloaded (same rule as the batch dialog).
+  const gate = useMemo(
+    () =>
+      exportGate({
+        busy,
+        error,
+        partial,
+        partCount: parts.length,
+        steps,
+        formulaErrors: formulaInfo.errors,
+        overBed: overBed ? printer.name : null,
+        name: (id) => project.bodies.find((b) => b.id === id)?.name ?? '?',
+      }),
+    [busy, error, partial, parts.length, steps, formulaInfo, overBed, printer.name, project.bodies],
+  );
   const plan = project.colors;
   const bands = useMemo(() => (plan?.mode === 'height' && plan.changes.length ? colorBands(plan) : null), [plan]);
   const bandLayers = useMemo(() => (bands && plan ? bands.map((b) => (Number.isFinite(b.z0) ? layerFrom(plan, b.z0) : 1)) : []), [bands, plan]);
@@ -427,11 +458,14 @@ export default function Studio() {
               const level = bad.some((n) => n.level === 'error') ? 'error' : bad.length ? 'warn' : '';
               const after = partial && i > upToIx;
               return (
-              <li key={b.id} className={`${b.id === selected ? 'active' : ''}${b.hidden ? ' hidden-body' : ''}${after ? ' after-step' : ''}`} data-status={level || 'ok'}>
-                <button type="button" className="tree-main" onClick={() => s.select(b.id)}>
+              <li key={b.id} className={`${b.id === selected ? 'active' : ''}${s.multi.includes(b.id) ? ' multi' : ''}${b.hidden ? ' hidden-body' : ''}${after ? ' after-step' : ''}`} data-status={level || 'ok'}>
+                <button type="button" className="tree-main" title="點選；Ctrl+點 加入多選" onClick={(e) => (e.ctrlKey || e.metaKey ? s.toggleMulti(b.id) : s.select(b.id))}>
                   <span className={`op op-${b.op}`}>{OP_LABELS[b.op]}</span>
                   <span className="swatch" style={{ background: b.op === 'add' ? b.color : 'transparent' }} />
                   <span className="tree-name">{b.name}</span>
+                  {b.object && b.op === 'add' && <span className="obj-tag" title="列印物件">{objectName(project, b.object)}</span>}
+                  {b.op !== 'add' && b.targets && <span className="obj-tag target-tag" title="作用對象">{targetLabel(project, b)}</span>}
+                  {b.group && <span className="obj-tag group-tag" title="群組：拖曳時一起移動">群組 {groupNo(project, b.group)}</span>}
                   {level && (
                     <span className={`step-flag step-${level}`} title={bad.map((n) => n.msg).join('\n')} aria-label={level === 'error' ? '錯誤' : '注意'}>
                       {level === 'error' ? '✕' : '!'}
@@ -472,6 +506,7 @@ export default function Studio() {
           </ol>
         </section>
 
+        {body && s.multi.length > 0 && <AlignPanel anchor={body} others={s.multi.map((id) => project.bodies.find((b) => b.id === id)).filter((b): b is Body => !!b)} local={local} />}
         {body && <Inspector key={body.id} body={body} vars={formulaInfo.vars} errors={formulaInfo.errors} onDrop={() => dropToBed(body)} onSketch={() => setSketching(body.id)} />}
 
         {parts.length > 0 && <ColorPanel plan={plan} parts={parts} onChange={(c) => s.commit({ ...useStudio.getState().project, colors: c }, 'colors')} />}
@@ -506,8 +541,20 @@ export default function Studio() {
             selected={selected}
             onSelect={s.select}
             onPlace={(id, place) => {
-              const b = useStudio.getState().project.bodies.find((x) => x.id === id);
-              if (b) s.update(id, { ...place, exprs: unbindMoved(b, place) });
+              const st = useStudio.getState();
+              const b = st.project.bodies.find((x) => x.id === id);
+              if (!b) return;
+              // A grouped body carries the rest of its group along (position only).
+              const delta = b.group ? (place.pos.map((v, k) => v - b.pos[k]) as Vec3) : null;
+              if (delta && delta.some((v) => Math.abs(v) > 1e-9)) {
+                const bodies = st.project.bodies.map((x) => {
+                  if (x.id === id) return { ...x, ...place, exprs: unbindMoved(x, place) };
+                  if (x.group !== b.group) return x;
+                  const pos = x.pos.map((v, k) => Math.round((v + delta[k]) * 1000) / 1000) as Vec3;
+                  return { ...x, pos, exprs: unbindMoved(x, { pos }) };
+                });
+                st.commit({ ...st.project, bodies });
+              } else s.update(id, { ...place, exprs: unbindMoved(b, place) });
             }}
             mode={s.mode}
             snap={s.snap}
@@ -654,7 +701,7 @@ export default function Studio() {
           </div>
         ) : overBed ? (
           <div className="banner banner-warn" role="status">
-            超出 {printer.name} 的成型範圍
+            {overBedText}
           </div>
         ) : null}
 
@@ -682,10 +729,22 @@ export default function Studio() {
             <span />
           )}
           <div className="hud-actions">
-            <button type="button" className="secondary" onClick={() => downloadBlob(toBinaryStl(parts), `${safeFileName(stamp())}.stl`)} disabled={!parts.length || !!error || partial}>
+            {gate.blocked.length > 0 && (
+              <span className="muted export-why" role="status" title={gateTitle(gate)}>
+                {gate.blocked[0]}
+                {gate.blocked.length > 1 ? `（還有 ${gate.blocked.length - 1} 項）` : ''}
+              </span>
+            )}
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => downloadBlob(toBinaryStl(parts), `${safeFileName(stamp())}.stl`)}
+              disabled={gate.blocked.length > 0}
+              title={gateTitle(gate)}
+            >
               匯出 STL
             </button>
-            <button type="button" onClick={() => void export3mf()} disabled={!parts.length || !!error || partial}>
+            <button type="button" onClick={() => void export3mf()} disabled={gate.blocked.length > 0} title={gateTitle(gate)}>
               匯出 3MF
             </button>
           </div>
@@ -728,6 +787,14 @@ function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars:
         <label htmlFor="body-name">名稱</label>
         <input id="body-name" type="text" value={body.name} onChange={(e) => s.update(id, { name: e.target.value }, 'name')} />
       </div>
+      {body.group && (
+        <p className="help group-note">
+          在群組 {groupNo(s.project, body.group)} 裡（{s.project.bodies.filter((b) => b.group === body.group).length} 個）：在預覽拖曳時整組一起移動。
+          <button type="button" className="link" onClick={() => s.setGroup([id], null)}>
+            退出群組
+          </button>
+        </p>
+      )}
       <div className="field">
         <span className="label">方式</span>
         <div className="segmented" role="group" aria-label="方式">
@@ -786,6 +853,13 @@ function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars:
               ))}
             </div>
           )}
+          {shape.kind === 'text' && (
+            <FontPicker
+              value={shape.font}
+              project={s.project}
+              onChange={(font) => s.update(id, { shape: { ...shape, font } }, 'shape:font')}
+            />
+          )}
           <ParamPanel
             idPrefix="shape-"
             schema={SHAPE_SCHEMAS[shape.kind]}
@@ -814,6 +888,83 @@ function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars:
           onChange={(k, v) => s.update(id, manual('place', k, withPlaceValue(body, k, Number(v))), `place:${k}`)}
         />
       </fieldset>
+      {body.op !== 'add' && (
+        <fieldset className="param-group targets">
+          <legend>作用對象</legend>
+          <label className="printer">
+            <span>{body.op === 'cut' ? '挖' : '交集'}</span>
+            <select
+              aria-label="作用對象"
+              value={body.targets?.kind ?? 'all'}
+              onChange={(e) => {
+                const k = e.target.value;
+                s.update(id, { targets: k === 'bodies' ? { kind: 'bodies', ids: [] } : k === 'object' ? { kind: 'object', id: s.project.objects?.[0]?.id ?? '' } : undefined });
+              }}
+            >
+              <option value="all">前面全部的物件</option>
+              <option value="bodies">指定的物件</option>
+              {(s.project.objects?.length ?? 0) > 0 && <option value="object">整個列印物件</option>}
+            </select>
+          </label>
+          {body.targets?.kind === 'bodies' && (
+            <ul className="target-list">
+              {s.project.bodies.slice(0, s.project.bodies.findIndex((x) => x.id === id)).filter((x) => x.op === 'add').map((x) => (
+                <li key={x.id}>
+                  <label className="field-check">
+                    <input
+                      type="checkbox"
+                      checked={body.targets?.kind === 'bodies' && body.targets.ids.includes(x.id)}
+                      onChange={(e) => {
+                        const ids = body.targets?.kind === 'bodies' ? body.targets.ids : [];
+                        s.update(id, { targets: { kind: 'bodies', ids: e.target.checked ? [...ids, x.id] : ids.filter((v) => v !== x.id) } });
+                      }}
+                    />
+                    <span>{x.name}</span>
+                  </label>
+                </li>
+              ))}
+              {!s.project.bodies.slice(0, s.project.bodies.findIndex((x) => x.id === id)).some((x) => x.op === 'add') && <li className="muted">前面沒有「加上」的物件</li>}
+            </ul>
+          )}
+          {body.targets?.kind === 'object' && (
+            <label className="printer">
+              <span>件</span>
+              <select aria-label="作用的列印物件" value={body.targets.id} onChange={(e) => s.update(id, { targets: { kind: 'object', id: e.target.value } })}>
+                {(s.project.objects ?? []).map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <p className="help">只影響指定的物件，其他的不動。指定的物件被刪掉或移到它後面時，這一步會停下並標錯。</p>
+        </fieldset>
+      )}
+      {body.op === 'add' && (
+        <fieldset className="param-group print-object">
+          <legend>列印物件</legend>
+          <label className="printer">
+            <span>屬於</span>
+            <select aria-label="列印物件" value={body.object ?? ''} onChange={(e) => s.setObject(id, e.target.value === '__new' ? 'new' : e.target.value || null)}>
+              <option value="">{DEFAULT_OBJECT}（沒指定的都在這一件）</option>
+              {(s.project.objects ?? []).map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+              <option value="__new">＋ 新的列印物件…</option>
+            </select>
+          </label>
+          {body.object && (
+            <label className="printer">
+              <span>名稱</span>
+              <input aria-label="列印物件名稱" value={objectName(s.project, body.object)} maxLength={40} onChange={(e) => s.renameObject(body.object!, e.target.value)} />
+            </label>
+          )}
+          <p className="help">同一件的部件在 3MF 裡是一個物件：切片軟體裡一起移動、各自指定線材。不同件可以分開排盤，成型範圍也分開算。</p>
+        </fieldset>
+      )}
       {shape.kind !== 'mesh' && shape.kind !== 'template' && shape.kind !== 'image' && (
         <fieldset className="param-group">
           <legend>抽殼與邊緣</legend>
@@ -841,6 +992,153 @@ function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars:
       </div>
     </section>
   );
+}
+
+/**
+ * Font for a text body: the built-in fonts, any font file already imported
+ * into this project, or a new .ttf/.otf (kept in this browser like model files
+ * and packed into the project file).
+ */
+function FontPicker({ value, project, onChange }: { value: string; project: Project; onChange: (font: string) => void }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Imported fonts in use anywhere in the project (plus this body's, even if nothing else uses it).
+  const imported = new Map<string, string>();
+  for (const b of project.bodies) if (b.shape.kind === 'text') { const r = parseFontValue(b.shape.font); if (r) imported.set(b.shape.font, r.name); }
+  { const r = parseFontValue(value); if (r) imported.set(value, r.name); }
+  const load = async (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    const ext = file.name.toLowerCase().slice(file.name.lastIndexOf('.'));
+    if (!FONT_EXTENSIONS.includes(ext)) return setError('請選擇 TTF 或 OTF 字型檔');
+    if (file.size > MAX_FONT_BYTES) return setError(`檔案太大（上限 ${MAX_FONT_BYTES / 1024 / 1024} MB）`);
+    setBusy(true);
+    try {
+      onChange(await putFont(file.name, await file.arrayBuffer()));
+    } catch (e) {
+      setError(e instanceof Error && e.message ? `無法儲存字型：${e.message}` : '無法儲存字型');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="field font-picker">
+      <label htmlFor="text-font">字型</label>
+      <div className="font-row">
+        <select
+          id="text-font"
+          value={value}
+          onChange={(e) => (e.target.value === '__import' ? fileRef.current?.click() : onChange(e.target.value))}
+          disabled={busy}
+        >
+          {FONTS.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.label}
+            </option>
+          ))}
+          {[...imported].map(([v, name]) => (
+            <option key={v} value={v}>
+              {name}
+            </option>
+          ))}
+          <option value="__import">匯入字型檔（TTF／OTF）…</option>
+        </select>
+        <input ref={fileRef} type="file" accept={FONT_EXTENSIONS.join(',')} hidden onChange={(e) => { void load(e.target.files?.[0]); e.target.value = ''; }} aria-label="字型檔" />
+      </div>
+      {error && <small className="help error-text">{error}</small>}
+      {parseFontValue(value) && <small className="help">匯入的字型只存在這個瀏覽器，存成專案檔時會一起打包。分享專案檔前請確認字型授權允許散布。</small>}
+    </div>
+  );
+}
+
+/** 1-based number of a group, in order of first appearance in the timeline. */
+function groupNo(project: Project, group: string): number {
+  const seen: string[] = [];
+  for (const b of project.bodies) if (b.group && !seen.includes(b.group)) seen.push(b.group);
+  return seen.indexOf(group) + 1;
+}
+
+/**
+ * Several bodies picked (Ctrl+click in the timeline): line them up with the
+ * first one, spread them out, put them side by side, or group them so they
+ * move together.
+ */
+function AlignPanel({ anchor, others, local }: { anchor: Body; others: Body[]; local: SceneMesh[] }) {
+  const s = useStudio();
+  const [gap, setGap] = useState(2);
+  const all = [anchor, ...others];
+  const boxes = useMemo(() => {
+    const m = new Map<string, Box3>();
+    for (const b of all) {
+      const box = worldBox(b, local.find((l) => l.bodyId === b.id)?.positions);
+      if (box) m.set(b.id, box);
+    }
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [local, anchor, others]);
+  const apply = (moves: Map<string, Vec3>) => {
+    if (!moves.size) return;
+    const p = useStudio.getState().project;
+    s.commit({ ...p, bodies: p.bodies.map((b) => (moves.has(b.id) ? { ...b, pos: moves.get(b.id)!, exprs: unbindMoved(b, { pos: moves.get(b.id)! }) } : b)) });
+  };
+  const AX = [
+    { axis: 0 as Axis, name: 'X', edges: ['左', '中', '右'] },
+    { axis: 1 as Axis, name: 'Y', edges: ['前', '中', '後'] },
+    { axis: 2 as Axis, name: 'Z', edges: ['底', '中', '頂'] },
+  ];
+  const E: Edge[] = ['min', 'center', 'max'];
+  const sameGroup = anchor.group && all.every((b) => b.group === anchor.group);
+  return (
+    <section className="align-panel">
+      <h2>多選 {all.length} 個（以「{anchor.name}」為基準）</h2>
+      <div className="align-grid">
+        {AX.map((a) => (
+          <div key={a.name} className="align-row">
+            <span className="muted">{a.name}</span>
+            {a.edges.map((label, i) => (
+              <button key={label} type="button" className="secondary" aria-label={`${a.name} 對齊${label}`} onClick={() => apply(alignMoves(anchor, others, boxes, a.axis, E[i]))}>
+                {label}
+              </button>
+            ))}
+            <button type="button" className="secondary" aria-label={`${a.name} 等距分布`} disabled={all.length < 3} title="最外側兩個不動，中間的平均分布" onClick={() => apply(distributeMoves(all, boxes, a.axis))}>
+              分布
+            </button>
+            <button type="button" className="secondary" aria-label={`${a.name} 排成一列`} title="最前面的不動，其他依序貼上去、留間距" onClick={() => apply(stackMoves(all, boxes, a.axis, gap))}>
+              排列
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="align-row">
+        <label className="printer">
+          <span>排列間距</span>
+          <input type="number" aria-label="排列間距" value={gap} min={0} max={100} step={0.5} onChange={(e) => setGap(Number(e.target.value) || 0)} />
+          <span className="muted">mm</span>
+        </label>
+        <span className="spacer" />
+        {sameGroup ? (
+          <button type="button" className="secondary" onClick={() => s.setGroup(all.map((b) => b.id), null)}>
+            解散群組
+          </button>
+        ) : (
+          <button type="button" className="secondary" title="拖曳其中一個，整組一起移動" onClick={() => s.setGroup(all.map((b) => b.id), newId())}>
+            群組
+          </button>
+        )}
+      </div>
+      <p className="help">對齊以基準物件的外框為準；Ctrl+點時間軸可增減選取。每次操作可以復原一步。</p>
+    </section>
+  );
+}
+
+/** Short tag for what a cut / intersect acts on. */
+function targetLabel(project: Project, b: Body): string {
+  const t = b.targets;
+  if (!t) return '';
+  if (t.kind === 'object') return `→ 整件 ${objectName(project, t.id)}`;
+  const names = t.ids.map((id) => project.bodies.find((x) => x.id === id)?.name ?? '？');
+  return names.length ? `→ ${names.slice(0, 2).join('、')}${names.length > 2 ? ` 等 ${names.length} 個` : ''}` : '→ （未指定）';
 }
 
 /** Rotation (X, Y, Z degrees) putting a sketch's +Z along a face normal, its +Y as close to up as it gets. */

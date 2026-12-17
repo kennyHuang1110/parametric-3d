@@ -16,9 +16,10 @@ import deskCalendar from './desk-calendar';
 import phoneStand from './phone-stand';
 import deskNameplate from './desk-nameplate';
 import meshPrep from './mesh-prep';
+import plateCoaster from './plate-coaster';
 
 /** Register new templates here. Order = order in the library. */
-export const templates: Template[] = [storageBox, gridfinityBin, gridfinityBaseplate, penHolder, nameTag, wallHook, cableClip, deskCalendar, phoneStand, deskNameplate, hideFigure, figureGiftBox, mazeBox, cubePuzzle, lithophane, imageOutline, meshPrep] as unknown as Template[];
+export const templates: Template[] = [storageBox, gridfinityBin, gridfinityBaseplate, penHolder, nameTag, plateCoaster, wallHook, cableClip, deskCalendar, phoneStand, deskNameplate, hideFigure, figureGiftBox, mazeBox, cubePuzzle, lithophane, imageOutline, meshPrep] as unknown as Template[];
 
 export function getTemplate(id: string): Template | undefined {
   return templates.find((t) => t.id === id);

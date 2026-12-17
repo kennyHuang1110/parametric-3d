@@ -18,6 +18,13 @@ export const SHAPE_SCHEMAS: Record<ShapeKind, ParamSchema> = {
     text: p.text({ label: '文字', default: '你好', maxLength: 40 }),
     size: len('字級', 10, 1, 200),
     depth: len('厚度', 2, 0.2, 100),
+    spacing: p.number({ label: '字距', unit: 'mm', min: -5, max: 20, step: 0.1, default: 0, help: '每個字之間多留（或少留）的距離。' }),
+    bold: p.number({ label: '加粗', unit: 'mm', min: -2, max: 3, step: 0.05, default: 0, help: '筆畫往外長這麼多；負值變細。太粗會把口、O 的內孔填掉，時間軸會提醒。' }),
+    arcR: p.number({ label: '弧形半徑', unit: 'mm', min: 0, max: 500, step: 0.5, default: 0, help: '0 = 直的。大於 0 時文字沿著以物件原點為圓心的圓排列，字的中線落在這個半徑上。' }),
+    arcSide: { ...p.select({ label: '弧形位置', default: 'top', options: [{ value: 'top', label: '沿圓的上方（字朝外）' }, { value: 'bottom', label: '沿圓的下方（字朝內）' }] }), visibleIf: (v) => Number(v.arcR) > 0 },
+    arcTurn: { ...p.number({ label: '弧形轉動', unit: '°', min: -180, max: 180, step: 1, default: 0, help: '把整段弧形繞圓心轉。' }), visibleIf: (v) => Number(v.arcR) > 0 },
+    fitW: p.number({ label: '限寬（自動縮小）', unit: 'mm', min: 0, max: 500, step: 1, default: 0, help: '0 = 不限。超過時先縮字距、再縮字級；縮到最小字級還放不下會提醒差多少。弧形文字算的是弧長。' }),
+    minSize: { ...len('最小字級', 4, 0.5, 200), visibleIf: (v) => Number(v.fitW) > 0 },
   },
   sketch: {
     mode: p.select({

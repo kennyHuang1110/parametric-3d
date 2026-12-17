@@ -6,6 +6,7 @@
  */
 import { getMesh, sha256, putMesh } from '../mesh-store';
 import { parseMeshValue } from '../template';
+import { parseFontValue } from '../fonts';
 import type { Project } from './types';
 
 export interface Assets {
@@ -22,6 +23,11 @@ export function meshRefs(p: Project): { hash: string; name: string }[] {
   };
   for (const b of p.bodies) {
     if (b.shape.kind === 'mesh') add(b.shape.ref);
+    // Imported font files travel the same way (same store, same hash check).
+    if (b.shape.kind === 'text') {
+      const f = parseFontValue(b.shape.font);
+      if (f) out.set(f.hash, f.name);
+    }
     if (b.shape.kind === 'template') Object.values(b.shape.values).forEach(add);
   }
   return [...out].map(([hash, name]) => ({ hash, name }));
