@@ -7,3 +7,5 @@ public/vendor/
 exports/
 .env*
 .DS_Store
+examples/
+/*.png
