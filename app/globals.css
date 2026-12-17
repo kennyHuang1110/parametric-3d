@@ -394,3 +394,21 @@ input.formula { color: var(--accent); font-family: ui-monospace, monospace; }
 .align-row > .muted:first-child { width: 14px; }
 .align-row button { padding: 2px 8px; font-size: 12px; }
 .align-row input[type=number] { width: 64px; }
+
+/* Exposed params panel, save-as-design form, my-designs list. */
+.params-panel { margin: 0 0 16px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.params-panel h2 { font-size: 13px; margin: 0 0 6px; }
+.params-panel h2 .muted { font-weight: 400; font-size: 11px; margin-left: 6px; }
+.params-list { list-style: none; margin: 0; padding: 0; }
+.params-list li { display: flex; align-items: center; gap: 6px; margin: 4px 0; flex-wrap: wrap; }
+.params-list .param-label { width: 88px; font-weight: 600; }
+.params-list input[type=text], .params-list select { flex: 1; min-width: 80px; }
+.params-list .help { flex-basis: 100%; margin: 0; }
+.params-add { margin-top: 6px; }
+.save-design { display: inline-flex; gap: 6px; align-items: center; }
+.save-design input { width: 160px; }
+.designs { margin: 0 0 24px; }
+.designs h2 { font-size: 18px; margin: 0 0 4px; }
+.designs > .muted { margin: 0 0 10px; font-size: 13px; }
+.designs-cards .card-main { padding: 14px 16px 4px; }
+.designs-cards .card-foot { display: flex; justify-content: space-between; align-items: center; }

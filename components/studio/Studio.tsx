@@ -42,6 +42,8 @@ import { DEFAULT_OBJECT, objectName } from '@/lib/studio/objects';
 import { FONTS, FONT_EXTENSIONS, MAX_FONT_BYTES, parseFontValue } from '@/lib/fonts';
 import { alignMoves, distributeMoves, stackMoves, worldBox, type Axis, type Box3, type Edge } from '@/lib/studio/align';
 import { putFont } from '@/lib/mesh-store';
+import { getDesign, saveDesign } from '@/lib/studio/designs';
+import ParamsPanel from './ParamsPanel';
 import { objectSizes } from '@/lib/geometry-types';
 import ParamPanel, { type Formulas } from '../ParamPanel';
 import PrintPanel from '../PrintPanel';
@@ -106,6 +108,23 @@ export default function Studio() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [fileMsg, setFileMsg] = useState<string | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
+  const [savingDesign, setSavingDesign] = useState(false);
+  const [designName, setDesignName] = useState('');
+  // /studio?design=<id>: open one of "my designs" (a copy; the saved one stays as it was).
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('design');
+    if (!id) return;
+    window.history.replaceState(null, '', window.location.pathname);
+    const d = getDesign(id);
+    if (!d) return setFileMsg('找不到這個設計（可能已刪除，或是在別的瀏覽器存的）');
+    const st = useStudio.getState();
+    if (st.project.bodies.length && !confirm(`開啟我的設計「${d.name}」會取代目前的設計（可以按復原找回來）。繼續？`)) return;
+    st.load(structuredClone(d.project));
+    setDesignName(d.name);
+    setFitKey((n) => n + 1);
+    setFileMsg(`已開啟我的設計「${d.name}」`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     if (!fileMsg) return;
     const t = setTimeout(() => setFileMsg(null), 6000);
@@ -407,6 +426,30 @@ export default function Studio() {
           <button type="button" className="secondary" onClick={() => setBatchOpen(true)} disabled={!project.bodies.length} title="用 CSV 換名字、換變數，一次產生很多個">
             批次客製…
           </button>
+          {savingDesign ? (
+            <form
+              className="save-design"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const r = saveDesign(designName, project);
+                if (!r.ok) return setError(r.error);
+                setSavingDesign(false);
+                setFileMsg(`已存為我的設計「${designName.trim()}」（在模板庫可以再開）`);
+              }}
+            >
+              <input aria-label="設計名稱" value={designName} autoFocus maxLength={60} placeholder="設計名稱" onChange={(e) => setDesignName(e.target.value)} />
+              <button type="submit" className="secondary" disabled={!designName.trim()}>
+                存
+              </button>
+              <button type="button" className="link" onClick={() => setSavingDesign(false)}>
+                取消
+              </button>
+            </form>
+          ) : (
+            <button type="button" className="secondary" onClick={() => setSavingDesign(true)} disabled={!project.bodies.length} title="存在這個瀏覽器的「我的設計」，之後從模板庫開啟；可調欄位一起存">
+              存為我的設計
+            </button>
+          )}
           <input
             ref={fileRef}
             type="file"
@@ -447,6 +490,7 @@ export default function Studio() {
           </select>
         </section>
 
+        <ParamsPanel />
         <VarsPanel vars={formulaInfo.vars} errors={varErrors} />
 
         <section className="studio-tree">

@@ -20,7 +20,7 @@ const clash = batchColumns(proj([plate, t1], [{ name: '名字', expr: '1' }]));
 ok('text body named like a variable → conflict, not silently dropped', clash.conflicts.length === 1 && /和變數「名字」同名/.test(clash.conflicts[0]), JSON.stringify(clash.conflicts));
 
 const res = batchColumns(proj([plate, mk('text', { name: '檔名' })], [{ name: 'name', expr: '1' }]));
-ok('names that are the file-name column → conflicts', res.conflicts.length === 2 && res.conflicts.every((c) => /檔名欄位/.test(c)), JSON.stringify(res.conflicts));
+ok('names that are the file-name column → conflicts', res.conflicts.length === 2 && res.conflicts.every((c) => /檔名／數量欄位/.test(c)), JSON.stringify(res.conflicts));
 
 const parsed = parseStudioBatch('檔名,名字\na,Amy', proj([plate, t1, t2]), () => undefined, () => 'x');
 ok('parse refuses while columns conflict', parsed.rows.length === 0 && /欄位名稱有衝突/.test(parsed.error), parsed.error);

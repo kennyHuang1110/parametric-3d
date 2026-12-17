@@ -44,7 +44,7 @@ export default function StudioBatchDialog({
   const [error, setError] = useState<string | null>(null);
   const cancelled = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const { vars, texts, conflicts } = batchColumns(project);
+  const { params, vars, texts, conflicts } = batchColumns(project);
   const plan = project.colors;
   const byHeight = plan?.mode === 'height' && plan.changes.length > 0;
 
@@ -147,6 +147,8 @@ export default function StudioBatchDialog({
         </header>
         <p className="help">
           每一列產生一個檔案。第一列是欄位：<code>檔名</code>
+、<code>數量</code>（同一列要幾份，檔名加 -1、-2…）
+          {params.length > 0 && <>、可調欄位（{params.map((x) => x.label).join('、')}）</>}
           {vars.length > 0 && <>、變數（{vars.join('、')}，可以填數字或公式）</>}
           {texts.length > 0 && <>、文字物件（{texts.map((t) => t.name).join('、')}）</>}。空白的格子沿用目前的值。先按「檢查」看每一列的結果，再打包能用的列。
         </p>
@@ -188,7 +190,7 @@ export default function StudioBatchDialog({
           className="csv-input"
           value={csv}
           onChange={(e) => setCsv(e.target.value)}
-          placeholder={`檔名,${[...vars, ...texts.map((t) => t.name)].slice(0, 2).join(',')}\n…`}
+          placeholder={`檔名,數量,${[...params.map((x) => x.label), ...vars, ...texts.map((t) => t.name)].slice(0, 2).join(',')}\n…`}
           spellCheck={false}
           disabled={running}
           aria-label="CSV 內容"
@@ -242,7 +244,7 @@ export default function StudioBatchDialog({
             )}
             <ul className="batch-results">
               {results.map((r) => (
-                <li key={r.line} className={r.status}>
+                <li key={`${r.line}:${r.name}`} className={r.status}>
                   <span className="batch-line">第 {r.line} 列</span>
                   <strong>{r.name}</strong>
                   <span>{r.messages.join('；')}</span>
