@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { templates } from '@/templates';
 import { listPresets, thumbnailVersion } from '@/lib/server/store';
+import DesignsList from '@/components/DesignsList';
 
 // Thumbnails and presets are files that change while the app runs.
 export const dynamic = 'force-dynamic';
@@ -23,6 +24,7 @@ export default async function Home() {
           自由設計：自己組合形狀、匯入模型、挖洞、排列 →
         </Link>
       </header>
+      <DesignsList />
       <ul className="cards">
         {cards.map(({ t, thumb, presets }) => (
           <li key={t.id} className="card">

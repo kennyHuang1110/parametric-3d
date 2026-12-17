@@ -8,6 +8,7 @@
  */
 import type { VarDef } from '../expr';
 import { DEFAULT_FONT, isFontId } from '../fonts';
+import { cleanParams, type ExposedParam } from './params';
 import { normalizeValues, type Values } from '../template';
 import { SHAPE_SCHEMAS } from './schemas';
 import { cleanDims, rectLoop, type Dim, type Loop } from './sketch';
@@ -124,6 +125,8 @@ export interface Project {
   colors?: ColorPlan;
   /** Named print objects; bodies refer to them by id. */
   objects?: PrintObject[];
+  /** Exposed fields: the few things this design is meant to be changed by (panel + batch columns). */
+  params?: ExposedParam[];
 }
 
 export const SHAPE_LABELS: Record<ShapeKind, string> = {
@@ -248,6 +251,8 @@ export function normalizeProject(x: unknown): Project | null {
   const out: Project = { version: 1, bodies, vars };
   if (colors) out.colors = colors;
   if (objects.length) out.objects = objects;
+  const params = cleanParams((x as Project).params, { bodies, vars });
+  if (params) out.params = params;
   return out;
 }
 
