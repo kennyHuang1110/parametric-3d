@@ -20,6 +20,10 @@ npm run dev      # http://localhost:3000
 | `npm run build` | 正式版建置 |
 | `npm start` | 執行正式版 |
 | `npm run typecheck` | TypeScript 型別檢查 |
+| `npm run test:unit` | 單元測試（`tests/unit/`，直接跑 TypeScript 原始碼，不用先 build） |
+| `npm run test:e2e` | 瀏覽器測試（`tests/e2e/`，要先 `npm run build && npx next start -p 3123`，並裝有 Chrome） |
+
+`tests/loader.mjs` 讓 node 直接載入 `lib/`、`templates/` 的 `.ts`（Node 24 的型別剝除，加上 `@/` 和不帶副檔名的相對路徑解析）。`node tests/run-unit.mjs steps arcs` 只跑指定檔案；`sh tests/e2e/run-all.sh smoke studio` 同理。
 
 ## Preset 與縮圖
 

@@ -9,7 +9,9 @@
     "typecheck": "tsc --noEmit",
     "postinstall": "node scripts/copy-manifold.mjs",
     "predev": "node scripts/copy-manifold.mjs",
-    "prebuild": "node scripts/copy-manifold.mjs"
+    "prebuild": "node scripts/copy-manifold.mjs",
+    "test:unit": "node tests/run-unit.mjs",
+    "test:e2e": "sh tests/e2e/run-all.sh"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
@@ -30,6 +32,8 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
+    "pngjs": "^7.0.0",
+    "puppeteer-core": "^24.43.1",
     "typescript": "^5.9.3"
   }
 }
