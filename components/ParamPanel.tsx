@@ -215,7 +215,7 @@ function MeshField({
  * Downscale to maxSize and convert to grayscale PNG (alpha kept), so the value
  * stays small enough for presets and localStorage. SVG works via <img>.
  */
-async function imageFileToValue(file: File, maxSize: number): Promise<string> {
+async function imageFileToValue(file: File, maxSize: number, keepColor = false): Promise<string> {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
@@ -229,13 +229,15 @@ async function imageFileToValue(file: File, maxSize: number): Promise<string> {
     canvas.height = h;
     const ctx = canvas.getContext('2d')!;
     ctx.drawImage(img, 0, 0, w, h);
-    const data = ctx.getImageData(0, 0, w, h);
-    const d = data.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const g = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
-      d[i] = d[i + 1] = d[i + 2] = g;
+    if (!keepColor) {
+      const data = ctx.getImageData(0, 0, w, h);
+      const d = data.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const g = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+        d[i] = d[i + 1] = d[i + 2] = g;
+      }
+      ctx.putImageData(data, 0, 0);
     }
-    ctx.putImageData(data, 0, 0);
     const out = canvas.toDataURL('image/png');
     if (!isImageValue(out)) throw new Error('圖片轉換後太大');
     return out;
@@ -264,7 +266,7 @@ function ImageField({
     setError(null);
     if (!file.type.startsWith('image/')) return setError('請選擇圖片檔（PNG、JPG、SVG…）');
     try {
-      onChange(await imageFileToValue(file, def.maxSize ?? 600));
+      onChange(await imageFileToValue(file, def.maxSize ?? 600, def.color));
     } catch (e) {
       setError(e instanceof Error && e.message ? e.message : '無法讀取這張圖片');
     }

@@ -9,16 +9,20 @@
 import type { VarDef } from '../expr';
 import { DEFAULT_FONT, isFontId } from '../fonts';
 import { cleanParams, type ExposedParam } from './params';
+import { DEFAULT_FASTENER, type FastenerShape } from '../hardware';
+import { DEFAULT_SPLIT, type SplitShape } from './split';
 import { normalizeValues, type Values } from '../template';
 import { SHAPE_SCHEMAS } from './schemas';
 import { cleanDims, rectLoop, type Dim, type Loop } from './sketch';
-import { ROLE_LABELS, type ImageShape, type RegionPick } from './image-body';
+import { ROLE_LABELS, type ImageShape, type RegionPick, LAYER_ROLE_LABELS, type LayerRole, type LayerSetting } from './image-body';
 import { cleanColors, type ColorPlan } from './colors';
 
 export type Vec3 = [number, number, number];
 export type Op = 'add' | 'cut' | 'intersect';
 
 export type Shape =
+  | FastenerShape
+  | SplitShape
   | { kind: 'box'; w: number; d: number; h: number; r: number }
   | { kind: 'cylinder'; d: number; h: number; sides: number }
   | { kind: 'cone'; d1: number; d2: number; h: number }
@@ -67,7 +71,8 @@ export type ShapeKind = Shape['kind'];
 export type Pattern =
   | { kind: 'none' }
   | { kind: 'linear'; n: number; step: Vec3 }
-  | { kind: 'circular'; n: number; angle: number; center: [number, number] };
+  | { kind: 'circular'; n: number; angle: number; center: [number, number] }
+  | { kind: 'grid'; nx: number; ny: number; dx: number; dy: number };
 
 /** Hollow to a wall (0 = solid) and round / chamfer the top and bottom edges. */
 export interface Finish {
@@ -140,6 +145,8 @@ export const SHAPE_LABELS: Record<ShapeKind, string> = {
   mesh: '匯入模型',
   template: '模板',
   image: '圖片',
+  fastener: '螺絲孔／磁鐵',
+  split: '分割',
 };
 
 export const OP_LABELS: Record<Op, string> = { add: '加', cut: '挖', intersect: '交集' };
@@ -162,6 +169,10 @@ export function defaultShape(kind: ShapeKind): Shape {
       return { kind, text: '你好', size: 10, depth: 2, font: DEFAULT_FONT, spacing: 0, bold: 0, arcR: 0, arcSide: 'top', arcTurn: 0, fitW: 0, minSize: 4 };
     case 'sketch':
       return { kind, loops: [rectLoop(30, 20)], dims: [], mode: 'extrude', h: 10, dir: 'up', taper: 100, twist: 0, angle: 360 };
+    case 'fastener':
+      return { ...DEFAULT_FASTENER };
+    case 'split':
+      return { ...DEFAULT_SPLIT };
     case 'mesh':
       return { kind, ref: '', repair: 'auto', detail: 160 };
     case 'template':
@@ -170,7 +181,7 @@ export function defaultShape(kind: ShapeKind): Shape {
       return {
         kind, src: '', threshold: 50, invert: false, smooth: 0.1, width: 50,
         base: 'outline', margin: 2.5, baseH: 2.4, reliefH: 1.2, engraveD: 0.6, hole: 4,
-        inkRole: 'part', reliefColor: '#f2c14e', regions: [],
+        inkRole: 'part', reliefColor: '#f2c14e', regions: [], colors: 0, minArea: 1, layers: {},
       };
   }
 }
@@ -184,7 +195,8 @@ export function makeBody(kind: ShapeKind, existing: Body[], patch: Partial<Body>
   return {
     id: newId(),
     name: `${SHAPE_LABELS[kind]} ${n}`,
-    op: 'add',
+    // Pockets and splits are cuts by nature.
+    op: kind === 'fastener' || kind === 'split' ? 'cut' : 'add',
     color: PALETTE[existing.length % PALETTE.length],
     hidden: false,
     shape: defaultShape(kind),
@@ -285,6 +297,10 @@ function cleanPattern(p: unknown): Pattern {
   const q = (p ?? {}) as Record<string, unknown>;
   const n = fin(q.n) ? Math.round(Math.min(100, Math.max(2, q.n))) : 3;
   if (q.kind === 'linear') return { kind: 'linear', n, step: vec(q.step, [20, 0, 0]) };
+  if (q.kind === 'grid') {
+    const cnt = (v: unknown) => (fin(v) ? Math.round(Math.min(50, Math.max(1, v as number))) : 2);
+    return { kind: 'grid', nx: cnt(q.nx), ny: cnt(q.ny), dx: fin(q.dx) ? (q.dx as number) : 20, dy: fin(q.dy) ? (q.dy as number) : 20 };
+  }
   if (q.kind === 'circular') {
     const c = Array.isArray(q.center) && q.center.length === 2 && q.center.every(fin) ? (q.center as [number, number]) : [0, 0];
     return { kind: 'circular', n, angle: fin(q.angle) ? Math.min(360, Math.max(-360, q.angle)) : 360, center: c as [number, number] };
@@ -313,11 +329,29 @@ function cleanShape(raw: Shape): Shape {
     const values = r.values && typeof r.values === 'object' && !Array.isArray(r.values) ? r.values : {};
     return { kind, templateId: typeof r.templateId === 'string' ? r.templateId : 'storage-box', values };
   }
-  const fields = normalizeValues(SHAPE_SCHEMAS[kind], raw as unknown as Partial<Values>);
+  // The colour count is a select of strings in the schema but a number in files written by code.
+  const rawFields = kind === 'image' && (raw as Partial<ImageShape>).colors !== undefined ? { ...raw, colors: String((raw as Partial<ImageShape>).colors) } : raw;
+  const fields = normalizeValues(SHAPE_SCHEMAS[kind], rawFields as unknown as Partial<Values>);
   const s = { ...defaultShape(kind), ...fields } as Shape;
   // The font is not a schema field (its options are dynamic): keep it only when it is a font id.
   if (s.kind === 'text') return { ...s, font: isFontId((raw as Partial<TextShapeFields>).font) ? (raw as TextShapeFields).font : DEFAULT_FONT };
   if (s.kind === 'image') {
+    // Colour-layer settings are keyed by the layer's colour (not a schema field).
+    const rawLayers = (raw as Partial<ImageShape>).layers;
+    const layers: ImageShape['layers'] = {};
+    if (rawLayers && typeof rawLayers === 'object' && !Array.isArray(rawLayers)) {
+      for (const [k, v] of Object.entries(rawLayers).slice(0, 64)) {
+        if (!/^#[0-9a-f]{6}$/i.test(k) || !v || typeof v !== 'object') continue;
+        const x = v as Partial<LayerSetting>;
+        layers[k.toLowerCase()] = {
+          role: own(LAYER_ROLE_LABELS, x.role) ? (x.role as LayerRole) : 'part',
+          color: typeof x.color === 'string' && /^#[0-9a-f]{6}$/i.test(x.color) ? x.color.toLowerCase() : k.toLowerCase(),
+          h: fin(x.h) && (x.h as number) > 0 ? Math.min(50, x.h as number) : s.reliefH,
+        };
+      }
+    }
+    s.layers = layers;
+    s.colors = Number(s.colors) || 0; // the schema select hands back a string
     const picks = (raw as Partial<ImageShape>).regions;
     const regions: RegionPick[] = (Array.isArray(picks) ? picks : [])
       .filter((r) => r && Array.isArray(r.at) && r.at.length === 2 && r.at.every((c) => fin(c) && c >= 0 && c <= 1) && own(ROLE_LABELS, r.role))

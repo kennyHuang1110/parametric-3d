@@ -13,6 +13,8 @@ import { sketchSection } from './sketch';
 import { finishActive, finishedSolid } from './finish';
 import type { Body, Project, Shape } from './types';
 import { imageSolids } from './image-body';
+import { fastenerSolid } from '../hardware';
+import { splitPart, type SplitShape } from './split';
 import type { GrayImage } from '../image';
 
 export interface SceneDeps {
@@ -28,7 +30,7 @@ export interface SceneDeps {
 
 export interface SceneOut {
   /** Final, disjoint added parts. */
-  parts: { bodyId: string; name: string; color: string; solid: Manifold }[];
+  parts: { bodyId: string; name: string; color: string; solid: Manifold; /** A print object of its own (split halves). */ object?: { key: string; name: string } }[];
   /** Placed cut / intersect bodies, to draw as ghosts. */
   tools: { bodyId: string; name: string; op: 'cut' | 'intersect'; solid: Manifold }[];
   /** Each body's shape in its own frame (one copy, before placement). */
@@ -79,13 +81,13 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
     }
     let local: Manifold;
     // Image bodies can carry a second-colour part, placed and kept with the body.
-    let relief: Manifold | null = null;
+    let reliefs: { name: string; color: string; solid: Manifold }[] = [];
     try {
       if (b.shape.kind === 'image') {
         const r = imageSolids(M, deps.images?.[b.shape.src], b.shape);
-        // imageSolids returns at least one of the two.
-        local = (r.main ?? r.relief)!;
-        relief = r.main ? r.relief : null;
+        // imageSolids returns a main solid or at least one relief; without a main the first relief stands in.
+        local = r.main ?? r.reliefs[0].solid;
+        reliefs = r.main ? r.reliefs : r.reliefs.slice(1);
       } else if (finishActive(b.finish)) {
         const r = finishedSolid(b.shape, b.finish, deps, () => shapeSolid(b.shape, deps, (m) => warn(b, m)));
         local = r.solid;
@@ -97,26 +99,54 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
       warn(b, msg, 'error');
       continue;
     }
-    out.local.push({ bodyId: b.id, solid: relief ? local.add(relief) : local });
+    out.local.push({ bodyId: b.id, solid: reliefs.reduce((a, r) => a.add(r.solid), local) });
     if (b.hidden) continue;
     if (local.isEmpty()) {
       warn(b, '形狀是空的');
       continue;
     }
     const placedMain = place(M, local, b);
-    const placedRelief = relief ? place(M, relief, b) : null;
-    const solid = placedRelief ? placedMain.add(placedRelief) : placedMain;
+    const placedReliefs = reliefs.map((r) => ({ ...r, solid: place(M, r.solid, b) }));
+    const solid = placedReliefs.reduce((a, r) => a.add(r.solid), placedMain);
     const box = solid.boundingBox() as Box;
 
     if (b.shape.kind === 'text') texts.push({ b, solid, under: b.op === 'cut' ? parts.map((p) => p.solid) : null });
+    if (b.shape.kind === 'split') {
+      // Split the targeted parts along the plane through this body; the upper halves become their own print object.
+      out.tools.push({ bodyId: b.id, name: b.name, op: 'cut', solid });
+      const sel = selectTargets(project, b, parts);
+      if (sel.error) {
+        warn(b, sel.error, 'error');
+        continue;
+      }
+      if (!sel.indices.size) {
+        warn(b, '前面沒有東西可以分割');
+        continue;
+      }
+      let hit = 0;
+      const next: SceneOut['parts'] = [];
+      parts.forEach((p, k) => {
+        if (!sel.indices.has(k)) return void next.push(p);
+        const r = splitPart(M, p.solid, b.shape as SplitShape, b.pos);
+        if (!r) return void next.push(p);
+        hit++;
+        for (const n of r.notes) warn(b, `「${p.name}」：${n}`);
+        next.push({ ...p, solid: r.lower });
+        next.push({ bodyId: p.bodyId, name: `${p.name}・${b.name}`, color: p.color, solid: r.upper, object: { key: `obj:split:${b.id}`, name: b.name } });
+      });
+      if (!hit) warn(b, '分割面沒有穿過任何物件（移動它的位置）');
+      parts = next;
+      continue;
+    }
     if (b.op === 'add') {
       for (const c of cuts) {
         if (boxesMeet(box, c.box) && solid.intersect(c.solid).volume() > TOUCH) warn(b, `把「${c.name}」挖掉的地方填回去了`);
       }
       parts = parts.map((p) => ({ ...p, solid: p.solid.subtract(solid) }));
-      if (placedRelief && b.shape.kind === 'image') {
+      if (placedReliefs.length && b.shape.kind === 'image') {
+        // Each relief colour is its own part (same print object), so the slicer can give it a filament.
         parts.push({ bodyId: b.id, name: b.name, color: b.color, solid: placedMain });
-        parts.push({ bodyId: b.id, name: `${b.name}・另一色`, color: b.shape.reliefColor, solid: placedRelief });
+        for (const r of placedReliefs) parts.push({ bodyId: b.id, name: `${b.name}・${r.name}`, color: r.color, solid: r.solid });
       } else parts.push({ bodyId: b.id, name: b.name, color: b.color, solid });
     } else {
       out.tools.push({ bodyId: b.id, name: b.name, op: b.op, solid });
@@ -140,6 +170,13 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
       const before = touched ? sumVolume(chosen) : 0;
       parts = parts.map((p, k) => (hit.has(k) ? { ...p, solid: b.op === 'cut' ? p.solid.subtract(solid) : p.solid.intersect(solid) } : p));
       const after = touched ? sumVolume(parts.filter((_, k) => hit.has(k))) : 0;
+      if (b.op === 'cut' && b.shape.kind === 'fastener' && b.shape.wall > 0 && touched && b.rot.every((d) => Math.abs(d) < 1e-6)) {
+        // Remaining wall: just below the mouth, the pocket must sit at least `wall` inside the parts it cuts.
+        const z = b.pos[2] - 0.5;
+        const around = M.CrossSection.union(chosen.map((p) => p.solid.slice(z)));
+        const outside = solid.slice(z).subtract(around.offset(-b.shape.wall, 'Round', 2, 8));
+        if (!around.isEmpty() && outside.area() > 0.05) warn(b, `孔邊離零件外緣不到 ${b.shape.wall} mm（會破或太薄）`);
+      }
       if (b.op === 'cut') {
         if (!touched || before - after < TOUCH) warn(b, '挖除沒有碰到實體（位置或大小不對？）');
         else if (after < TOUCH) warn(b, '挖掉後什麼都不剩');
@@ -182,6 +219,8 @@ function place(M: ManifoldToplevel, local: Manifold, b: Body): Manifold {
   const p = b.pattern;
   if (p.kind === 'linear') {
     for (let k = 1; k < Math.max(1, Math.round(p.n)); k++) copies.push(one.translate([p.step[0] * k, p.step[1] * k, p.step[2] * k]));
+  } else if (p.kind === 'grid') {
+    for (let i = 0; i < Math.max(1, Math.round(p.nx)); i++) for (let j = 0; j < Math.max(1, Math.round(p.ny)); j++) if (i || j) copies.push(one.translate([p.dx * i, p.dy * j, 0]));
   } else if (p.kind === 'circular') {
     const n = Math.max(1, Math.round(p.n));
     // A full turn spreads n copies evenly; a partial arc puts the last at its end.
@@ -263,11 +302,16 @@ export function shapeSolid(s: Shape, deps: SceneDeps, note?: (msg: string) => vo
       if (!raw) throw new Error('還沒選模型檔');
       return cached(M, `mesh|${raw.id}|${s.repair}|${s.detail}`, () => repairMesh(M, raw, s.repair, s.detail).solid);
     }
+    case 'fastener':
+      return fastenerSolid(M, s);
+    case 'split':
+      // A marker slab for the preview; the real work happens on the parts it splits.
+      return Manifold.cube([40, 40, 0.4], true);
     case 'template':
       return cached(M, `tpl|${s.templateId}|${JSON.stringify(s.values)}`, () => deps.template(s.templateId, s.values));
     case 'image': {
       const r = imageSolids(M, deps.images?.[s.src], s);
-      return r.main && r.relief ? r.main.add(r.relief) : (r.main ?? r.relief)!;
+      return r.main ? r.reliefs.reduce((a, x) => a.add(x.solid), r.main) : r.reliefs.slice(1).reduce((a, x) => a.add(x.solid), r.reliefs[0].solid);
     }
   }
 }

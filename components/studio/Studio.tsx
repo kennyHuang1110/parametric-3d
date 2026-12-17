@@ -43,6 +43,7 @@ import { FONTS, FONT_EXTENSIONS, MAX_FONT_BYTES, parseFontValue } from '@/lib/fo
 import { alignMoves, distributeMoves, stackMoves, worldBox, type Axis, type Box3, type Edge } from '@/lib/studio/align';
 import { putFont } from '@/lib/mesh-store';
 import { getDesign, saveDesign } from '@/lib/studio/designs';
+import { fastenerSummary } from '@/lib/hardware';
 import ParamsPanel from './ParamsPanel';
 import { objectSizes } from '@/lib/geometry-types';
 import ParamPanel, { type Formulas } from '../ParamPanel';
@@ -59,7 +60,7 @@ const StudioViewer = dynamic(() => import('./StudioViewer'), {
 });
 
 
-const ADDABLE: ShapeKind[] = ['box', 'cylinder', 'cone', 'sphere', 'torus', 'text', 'sketch', 'mesh', 'image'];
+const ADDABLE: ShapeKind[] = ['box', 'cylinder', 'cone', 'sphere', 'torus', 'text', 'sketch', 'mesh', 'image', 'fastener', 'split'];
 // Templates that make sense as a building block (mesh-prep has its own file field).
 const TEMPLATE_CHOICES = templates.filter((t) => t.id !== 'mesh-prep');
 
@@ -912,12 +913,19 @@ function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars:
             onChange={(k, v) => {
               let next = withShapeValue(shape, k, v);
               // Picks are points in the old picture: a new picture starts fresh.
-              if (next.kind === 'image' && k === 'src') next = { ...next, regions: [] };
+              if (next.kind === 'image' && k === 'src') next = { ...next, regions: [], layers: {} };
               s.update(id, manual('shape', k, { shape: next }), `shape:${k}`);
             }}
           />
+          {shape.kind === 'fastener' && <p className="help">{fastenerSummary(shape)}</p>}
+          {shape.kind === 'split' && <p className="help">把前面（或指定）的物件沿著通過這個位置的面切成兩半；上半（或右／後半）變成另一個列印物件，可以分開排盤。定位柱長在下半、孔在上半，位置依切面自動算，改尺寸會跟著。</p>}
           {shape.kind === 'image' && (
-            <RegionPicker shape={shape} color={body.color} onChange={(regions) => s.update(id, { shape: { ...shape, regions } })} />
+            <RegionPicker
+              shape={shape}
+              color={body.color}
+              onChange={(regions) => s.update(id, { shape: { ...shape, regions } })}
+              onLayers={(layers) => s.update(id, { shape: { ...shape, layers } }, 'shape:layers')}
+            />
           )}
         </>
       )}

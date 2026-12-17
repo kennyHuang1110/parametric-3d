@@ -158,11 +158,15 @@ function decodeImage(dataUrl: string) {
       const n = width * height;
       const gray = new Float32Array(n);
       const alpha = new Float32Array(n);
+      const rgb = new Uint8ClampedArray(n * 3);
       for (let i = 0; i < n; i++) {
         gray[i] = (0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]) / 255;
         alpha[i] = data[i * 4 + 3] / 255;
+        rgb[i * 3] = data[i * 4];
+        rgb[i * 3 + 1] = data[i * 4 + 1];
+        rgb[i * 3 + 2] = data[i * 4 + 2];
       }
-      return { width, height, gray, alpha };
+      return { width, height, gray, alpha, rgb };
     })();
     p.catch(() => images.delete(dataUrl));
     images.set(dataUrl, p);
@@ -454,7 +458,7 @@ async function buildScene(project: Project, focus?: string | null, opts?: { cach
           bodyId: p.bodyId,
           name: p.name,
           color: p.color,
-          ...partObject(project, p.bodyId),
+          ...(p.object ? { object: p.object.key, objectName: p.object.name } : partObject(project, p.bodyId)),
           ...meshArrays(p.solid),
           volume: p.solid.volume(),
           area: p.solid.surfaceArea(),

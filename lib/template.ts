@@ -51,6 +51,8 @@ export interface ImageParam extends ParamBase {
   default: '';
   /** Longest side in pixels after upload (default 600). */
   maxSize?: number;
+  /** Keep the colours (default: converted to greyscale, which is smaller). */
+  color?: boolean;
 }
 
 /**
