@@ -10,6 +10,8 @@ export interface GrayImage {
   gray: Float32Array;
   /** 0 = transparent, 1 = opaque. */
   alpha: Float32Array;
+  /** Colour per pixel (r, g, b, 0–255), when the picture was decoded in colour. */
+  rgb?: Uint8ClampedArray;
 }
 
 /**
@@ -176,4 +178,94 @@ export function sampleLeaf(): GrayImage {
     }
     return midrib || side ? 0.95 : 0.12;
   });
+}
+
+/* ---------- Colour separation ---------- */
+
+export interface Palette {
+  /** Average colour of each cluster, as #rrggbb. */
+  colors: string[];
+  /** Cluster index per pixel, −1 where transparent. */
+  labels: Int16Array;
+  /** Opaque pixel count per cluster. */
+  counts: number[];
+  /** Index of the cluster that owns most of the picture's border (the background), −1 when the border is transparent. */
+  background: number;
+}
+
+const hex = (r: number, g: number, b: number) => '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+
+/**
+ * Split a colour picture into at most `k` flat colours (median cut on the
+ * opaque pixels, then clusters closer than `merge` in RGB distance are joined).
+ * A grey picture (no rgb) is split by brightness.
+ */
+export function quantize(img: GrayImage, k: number, merge = 40): Palette {
+  const n = img.width * img.height;
+  const rgb = img.rgb ?? (() => { const o = new Uint8ClampedArray(n * 3); for (let i = 0; i < n; i++) o[i * 3] = o[i * 3 + 1] = o[i * 3 + 2] = img.gray[i] * 255; return o; })();
+  const idx: number[] = [];
+  for (let i = 0; i < n; i++) if (img.alpha[i] >= 0.5) idx.push(i);
+  const labels = new Int16Array(n).fill(-1);
+  if (!idx.length) return { colors: [], labels, counts: [], background: -1 };
+  // Median cut: split the box with the widest channel range until k boxes.
+  type Box = { px: number[] };
+  const range = (b: Box) => {
+    const lo = [255, 255, 255], hi = [0, 0, 0];
+    for (const i of b.px) for (let c = 0; c < 3; c++) { const v = rgb[i * 3 + c]; if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v; }
+    let ch = 0, best = -1;
+    for (let c = 0; c < 3; c++) if (hi[c] - lo[c] > best) { best = hi[c] - lo[c]; ch = c; }
+    return { ch, span: best };
+  };
+  let boxes: Box[] = [{ px: idx }];
+  const K = Math.max(1, Math.min(16, Math.round(k)));
+  while (boxes.length < K) {
+    let bi = -1, bs = 1; // split the widest box; stop when nothing spans more than 1 level
+    boxes.forEach((b, i) => { if (b.px.length > 1) { const r = range(b); if (r.span > bs) { bs = r.span; bi = i; } } });
+    if (bi < 0) break;
+    const b = boxes[bi], { ch } = range(b);
+    const sorted = [...b.px].sort((p, q) => rgb[p * 3 + ch] - rgb[q * 3 + ch]);
+    // Flat-colour pictures: split at the widest gap in that channel, so a dominant colour
+    // is not halved; smooth pictures (no gap) split at the median.
+    let cut = sorted.length >> 1, gap = 0;
+    for (let i = 1; i < sorted.length; i++) {
+      const d = rgb[sorted[i] * 3 + ch] - rgb[sorted[i - 1] * 3 + ch];
+      if (d > gap) { gap = d; cut = i; }
+    }
+    if (gap < 8) cut = sorted.length >> 1;
+    boxes.splice(bi, 1, { px: sorted.slice(0, cut) }, { px: sorted.slice(cut) });
+  }
+  // Average colour per box, then join boxes that ended up close together.
+  let avg = boxes.map((b) => { const s = [0, 0, 0]; for (const i of b.px) for (let c = 0; c < 3; c++) s[c] += rgb[i * 3 + c]; return s.map((v) => v / b.px.length); });
+  for (let changed = true; changed; ) {
+    changed = false;
+    outer: for (let a = 0; a < boxes.length; a++) for (let b = a + 1; b < boxes.length; b++) {
+      if (Math.hypot(avg[a][0] - avg[b][0], avg[a][1] - avg[b][1], avg[a][2] - avg[b][2]) <= merge) {
+        const na = boxes[a].px.length, nb = boxes[b].px.length;
+        avg[a] = avg[a].map((v, c) => (v * na + avg[b][c] * nb) / (na + nb));
+        boxes[a] = { px: boxes[a].px.concat(boxes[b].px) };
+        boxes.splice(b, 1); avg.splice(b, 1);
+        changed = true; break outer;
+      }
+    }
+  }
+  // Biggest first, so the order is stable for the user.
+  const order = boxes.map((b, i) => i).sort((a, b) => boxes[b].px.length - boxes[a].px.length);
+  boxes = order.map((i) => boxes[i]); avg = order.map((i) => avg[i]);
+  boxes.forEach((b, li) => { for (const i of b.px) labels[i] = li; });
+  // Background: the cluster with most border pixels (needs at least a third of the border opaque).
+  const border: number[] = new Array(boxes.length).fill(0);
+  let opaqueBorder = 0, total = 0;
+  const tally = (i: number) => { total++; if (labels[i] >= 0) { opaqueBorder++; border[labels[i]]++; } };
+  for (let x = 0; x < img.width; x++) { tally(x); tally((img.height - 1) * img.width + x); }
+  for (let y = 1; y < img.height - 1; y++) { tally(y * img.width); tally(y * img.width + img.width - 1); }
+  let background = -1;
+  if (opaqueBorder * 3 >= total) background = border.indexOf(Math.max(...border));
+  return { colors: avg.map((c) => hex(c[0], c[1], c[2])), labels, counts: boxes.map((b) => b.px.length), background };
+}
+
+/** 1 where the pixel belongs to cluster `index`, else 0 (for traceContours). */
+export function labelField(labels: Int16Array, index: number): Float32Array {
+  const f = new Float32Array(labels.length);
+  for (let i = 0; i < labels.length; i++) if (labels[i] === index) f[i] = 1;
+  return f;
 }

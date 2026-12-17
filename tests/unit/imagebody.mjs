@@ -15,26 +15,26 @@ ok('size', Math.abs(L.w - 50) < 1e-9 && Math.abs(L.h - 50 * 200 / 240) < 1e-9);
 const vein = regionAt(L, [0.5, 0.47]), leaf = regionAt(L, [0.5 + 0.15, 0.6]);
 ok('pick vein / leaf', L.regions[vein]?.kind === 'hole' && L.regions[leaf]?.kind === 'ink', `${vein} ${leaf}`);
 let r = imageSolids(M, undefined, base);
-ok('default: plate + leaf relief', r.main && r.relief && r.relief.boundingBox().min[2] >= 2.4 - 1e-6, r.relief?.volume().toFixed(1));
+ok('default: plate + leaf relief', r.main && r.reliefs[0]?.solid && r.reliefs[0]?.solid.boundingBox().min[2] >= 2.4 - 1e-6, r.reliefs[0]?.solid?.volume().toFixed(1));
 const veinsUp = { ...base, regions: [{ at: [0.5, 0.47], role: 'part' }, { at: [0.65, 0.6], role: 'flat' }] };
 r = imageSolids(M, undefined, veinsUp);
-const vVol = r.relief.volume();
+const vVol = r.reliefs[0]?.solid.volume();
 ok('veins only raised', Math.abs(vVol - L.regions[vein].area * 1.2) < 1e-3 * vVol, `${vVol.toFixed(2)} vs ${(L.regions[vein].area * 1.2).toFixed(2)}`);
 ok('main is closed', r.main.status() === 'NoError' && r.main.genus() >= 0, `genus ${r.main.genus()}`);
 // Scale: doubling the width quadruples the relief footprint, heights stay.
 const r2 = imageSolids(M, undefined, { ...veinsUp, width: 100 });
-ok('width x2 → relief area x4', Math.abs(r2.relief.volume() / vVol - 4) < 0.08, (r2.relief.volume() / vVol).toFixed(3));
-ok('relief stays on the plate', Math.abs(r2.relief.boundingBox().min[2] - 2.4) < 1e-6 && Math.abs(r2.relief.boundingBox().max[2] - 3.6) < 1e-6);
+ok('width x2 → relief area x4', Math.abs(r2.reliefs[0]?.solid.volume() / vVol - 4) < 0.08, (r2.reliefs[0]?.solid.volume() / vVol).toFixed(3));
+ok('relief stays on the plate', Math.abs(r2.reliefs[0]?.solid.boundingBox().min[2] - 2.4) < 1e-6 && Math.abs(r2.reliefs[0]?.solid.boundingBox().max[2] - 3.6) < 1e-6);
 ok('pick survives scale', regionAt(imageLayout(M, undefined, { ...veinsUp, width: 100 }), [0.5, 0.47]) >= 0);
 // Engrave and cut.
 const eng = imageSolids(M, undefined, { ...base, inkRole: 'flat', regions: [{ at: [0.5, 0.47], role: 'engrave' }] });
 const flat = imageSolids(M, undefined, { ...base, inkRole: 'flat' });
 ok('engrave removes 0.6 mm over the veins', Math.abs(flat.main.volume() - eng.main.volume() - L.regions[vein].area * 0.6) < 0.02 * L.regions[vein].area, (flat.main.volume() - eng.main.volume()).toFixed(1));
-ok('flat: no relief', !flat.relief);
+ok('flat: no relief', !flat.reliefs.length);
 const cut = imageSolids(M, undefined, { ...base, inkRole: 'flat', regions: [{ at: [0.5, 0.47], role: 'cut' }] });
 ok('cut through', Math.abs(flat.main.volume() - cut.main.volume() - L.regions[vein].area * 2.4) < 0.02 * L.regions[vein].area * 2.4);
 const none = imageSolids(M, undefined, { ...base, base: 'none' });
-ok('no base: relief only', !none.main && none.relief && none.relief.boundingBox().min[2] === 0);
+ok('no base: relief only', !none.main && none.reliefs[0]?.solid && none.reliefs[0]?.solid.boundingBox().min[2] === 0);
 let err = ''; try { imageSolids(M, undefined, { ...base, base: 'none', inkRole: 'flat' }); } catch (e) { err = e.message; }
 ok('no base, nothing raised → error', /沒有任何凸起/.test(err));
 // In a scene: two coloured parts from one body, moved together.

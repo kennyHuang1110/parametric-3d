@@ -4,6 +4,8 @@
  */
 import { p, type ParamSchema, type Values } from '../template';
 import { ROLE_LABELS } from './image-body';
+import { FASTENER_LABELS, FIT_LABELS, METRIC_SIZES, type FastenerType, type Fit } from '../hardware';
+import { SPLIT_JOIN_LABELS, type SplitJoin } from './split';
 import { NO_FINISH, type Body, type Finish, type Pattern, type Shape, type ShapeKind, type Vec3 } from './types';
 
 const len = (label: string, def: number, min = 0.2, max = 320) => p.number({ label, unit: 'mm', min, max, step: 0.5, default: def });
@@ -62,10 +64,38 @@ export const SHAPE_SCHEMAS: Record<ShapeKind, ParamSchema> = {
     detail: p.integer({ label: '重建細緻度', min: 60, max: 320, default: 160, help: '需要重建時，最長邊切成幾格；又大又方的模型會自動降一點，避免記憶體不足。' }),
   },
   template: {},
+  fastener: {
+    type: p.select({ label: '種類', default: 'through', options: (Object.keys(FASTENER_LABELS) as FastenerType[]).map((value) => ({ value, label: FASTENER_LABELS[value] })), help: '原點在孔口（放在要鑽的表面上），孔往下挖；沉孔、螺帽槽從表面往下。' }),
+    size: { ...p.select({ label: '規格', default: 'M3', options: METRIC_SIZES.map((value) => ({ value, label: value })) }), visibleIf: (v) => v.type !== 'magnet' },
+    fit: { ...p.select({ label: '間隙等級', default: 'medium', options: (Object.keys(FIT_LABELS) as Fit[]).map((value) => ({ value, label: FIT_LABELS[value] })), help: 'ISO 273 的通孔大小。' }), visibleIf: (v) => ['through', 'counterbore', 'countersink', 'nut'].includes(String(v.type)) },
+    length: { ...len('孔深', 20, 0.5, 300), visibleIf: (v) => v.type !== 'magnet', help: '通孔要比零件厚；熱熔螺母下面是螺絲的導孔。' },
+    extra: { ...p.number({ label: '槽再深', unit: 'mm', min: 0, max: 20, step: 0.1, default: 0, help: '沉孔／螺帽槽／螺母孔／磁鐵槽在表格值之外再深一點。' }), visibleIf: (v) => v.type !== 'through' },
+    magnetD: { ...len('磁鐵直徑', 6, 1, 40), visibleIf: (v) => v.type === 'magnet' },
+    magnetH: { ...len('磁鐵厚', 2, 0.2, 20), visibleIf: (v) => v.type === 'magnet' },
+    clearance: p.number({ label: '列印補償（每邊）', unit: 'mm', min: 0, max: 1, step: 0.05, default: 0.1, help: '所有半徑都加上這個值；FDM 的孔通常會小 0.1–0.2 mm。用試片量過再調。' }),
+    wall: p.number({ label: '孔邊至少', unit: 'mm', min: 0, max: 20, step: 0.1, default: 1.5, help: '孔和零件外緣之間剩不到這麼多時，時間軸會提醒；0 = 不檢查。' }),
+  },
+  split: {
+    axis: p.select({ label: '切面', default: 'z', options: [{ value: 'z', label: '水平（上下兩半）' }, { value: 'x', label: '垂直，左右兩半（YZ 面）' }, { value: 'y', label: '垂直，前後兩半（XZ 面）' }], help: '切面通過這個物件的位置。' }),
+    join: p.select({ label: '接合', default: 'pins', options: (Object.keys(SPLIT_JOIN_LABELS) as SplitJoin[]).map((value) => ({ value, label: SPLIT_JOIN_LABELS[value] })) }),
+    count: { ...p.integer({ label: '數量', min: 1, max: 12, default: 2, help: '沿切面的長邊平均分布，離邊一段距離。' }), visibleIf: (v) => v.join !== 'none' },
+    pinD: { ...len('定位柱直徑', 3, 1, 20), visibleIf: (v) => v.join === 'pins' },
+    pinH: { ...len('定位柱高', 4, 0.5, 30), visibleIf: (v) => v.join === 'pins' },
+    magnetD: { ...len('磁鐵直徑', 6, 1, 40), visibleIf: (v) => v.join === 'magnets' },
+    magnetH: { ...len('磁鐵厚', 2, 0.2, 20), visibleIf: (v) => v.join === 'magnets' },
+    clearance: { ...p.number({ label: '孔的間隙（每邊）', unit: 'mm', min: 0, max: 1, step: 0.05, default: 0.15, help: '對面的孔比柱／磁鐵大這麼多；鬆緊用試片調。' }), visibleIf: (v) => v.join !== 'none' },
+    inset: { ...len('離邊', 4, 0, 50), visibleIf: (v) => v.join !== 'none' },
+  },
   image: {
-    src: p.image({ label: '圖片', help: '深色（或不透明）的部分是圖形；沒上傳時用內建的葉子。黑白分明的圖最好。' }),
-    threshold: p.number({ label: '門檻', unit: '%', min: 5, max: 95, step: 1, default: 50, help: '深淺超過這個比例才算圖形。有雜點就調高，細線斷掉就調低。' }),
-    invert: p.boolean({ label: '反相（淺色變圖形）', default: false }),
+    src: p.image({ label: '圖片', color: true, help: '單色：深色（或不透明）的部分是圖形。分色：每個顏色一層。沒上傳時用內建的葉子。' }),
+    colors: p.select({
+      label: '分色', default: '0',
+      options: [{ value: '0', label: '單色（依門檻描輪廓）' }, ...[2, 3, 4, 5, 6, 8].map((n) => ({ value: String(n), label: `最多 ${n} 色（彩色 Logo）` }))],
+      help: '分色時把圖片歸成幾個平塗色，每個顏色一層，可各自設定要凸起（另一色）、凹刻、挖穿或不要；相近的顏色會自動併在一起。',
+    }),
+    minArea: { ...p.number({ label: '忽略小於', unit: 'mm²', min: 0, max: 50, step: 0.5, default: 1, help: '分色時比這個小的碎塊不要（雜點、抗鋸齒邊）。' }), visibleIf: (v) => Number(v.colors) >= 2 },
+    threshold: { ...p.number({ label: '門檻', unit: '%', min: 5, max: 95, step: 1, default: 50, help: '深淺超過這個比例才算圖形。有雜點就調高，細線斷掉就調低。' }), visibleIf: (v) => Number(v.colors) < 2 },
+    invert: { ...p.boolean({ label: '反相（淺色變圖形）', default: false }), visibleIf: (v) => Number(v.colors) < 2 },
     smooth: p.number({ label: '平滑', unit: 'mm', min: 0, max: 1, step: 0.05, default: 0.1, help: '輪廓的容許誤差，越大鋸齒越少、細節也越少。' }),
     width: len('寬度', 50, 5, 320),
     base: p.select({
@@ -80,12 +110,15 @@ export const SHAPE_SCHEMAS: Record<ShapeKind, ParamSchema> = {
     reliefH: len('浮雕高度', 1.2, 0.2, 50),
     engraveD: { ...len('凹刻深度', 0.6, 0.2, 50), visibleIf: (v) => v.base === 'outline', help: '底板至少留 0.4 mm。' },
     hole: { ...p.number({ label: '吊環孔徑', unit: 'mm', min: 0, max: 20, step: 0.5, default: 4, help: '0 = 不要吊環。吊環接在外輪廓最上方。' }), visibleIf: (v) => v.base === 'outline' },
-    inkRole: p.select({
-      label: '沒點選的深色區塊', default: 'part',
-      options: (['part', 'raise', 'flat', 'engrave', 'cut'] as const).map((value) => ({ value, label: ROLE_LABELS[value] })),
-      help: '淺色、被圖形圍起來的區塊（像葉脈、字的內圈）預設是平的。點下面的預覽可以一塊一塊改。',
-    }),
-    reliefColor: p.color({ label: '另一色', default: '#f2c14e' }),
+    inkRole: {
+      ...p.select({
+        label: '沒點選的深色區塊', default: 'part',
+        options: (['part', 'raise', 'flat', 'engrave', 'cut'] as const).map((value) => ({ value, label: ROLE_LABELS[value] })),
+        help: '淺色、被圖形圍起來的區塊（像葉脈、字的內圈）預設是平的。點下面的預覽可以一塊一塊改。',
+      }),
+      visibleIf: (v) => Number(v.colors) < 2,
+    },
+    reliefColor: { ...p.color({ label: '另一色', default: '#f2c14e' }), visibleIf: (v) => Number(v.colors) < 2 },
   },
 };
 
@@ -152,11 +185,13 @@ export const COPY_SCHEMA: ParamSchema = {
       { value: 'none', label: '不排列' },
       { value: 'linear', label: '直線排列' },
       { value: 'circular', label: '環形排列（繞 Z 軸）' },
+      { value: 'grid', label: '格狀排列（X × Y）' },
     ],
   }),
-  n: p.integer({ label: '數量', min: 2, max: 100, default: 3, visibleIf: (v) => v.pattern !== 'none' }),
-  dx: { ...coord('每份間隔 X'), default: 20, visibleIf: (v) => v.pattern === 'linear' },
-  dy: { ...coord('每份間隔 Y'), visibleIf: (v) => v.pattern === 'linear' },
+  n: p.integer({ label: '數量', min: 1, max: 100, default: 3, visibleIf: (v) => v.pattern !== 'none', help: '格狀時是 X 方向的個數。' }),
+  ny: p.integer({ label: 'Y 方向個數', min: 1, max: 50, default: 2, visibleIf: (v) => v.pattern === 'grid' }),
+  dx: { ...coord('每份間隔 X'), default: 20, visibleIf: (v) => v.pattern === 'linear' || v.pattern === 'grid' },
+  dy: { ...coord('每份間隔 Y'), visibleIf: (v) => v.pattern === 'linear' || v.pattern === 'grid' },
   dz: { ...coord('每份間隔 Z'), visibleIf: (v) => v.pattern === 'linear' },
   angle: p.number({ label: '總角度', unit: '°', min: -360, max: 360, step: 1, default: 360, visibleIf: (v) => v.pattern === 'circular', help: '360 = 平均繞一圈。' }),
   cx: { ...coord('中心 X'), visibleIf: (v) => v.pattern === 'circular' },
@@ -168,9 +203,10 @@ export function copyValues(b: Body): Values {
   return {
     mirror: b.mirror,
     pattern: pt.kind,
-    n: pt.kind === 'none' ? 3 : pt.n,
-    dx: pt.kind === 'linear' ? pt.step[0] : 20,
-    dy: pt.kind === 'linear' ? pt.step[1] : 0,
+    n: pt.kind === 'none' ? 3 : pt.kind === 'grid' ? pt.nx : pt.n,
+    ny: pt.kind === 'grid' ? pt.ny : 2,
+    dx: pt.kind === 'linear' ? pt.step[0] : pt.kind === 'grid' ? pt.dx : 20,
+    dy: pt.kind === 'linear' ? pt.step[1] : pt.kind === 'grid' ? pt.dy : 0,
     dz: pt.kind === 'linear' ? pt.step[2] : 0,
     angle: pt.kind === 'circular' ? pt.angle : 360,
     cx: pt.kind === 'circular' ? pt.center[0] : 0,
@@ -187,7 +223,9 @@ export function withCopyValue(b: Body, key: string, value: unknown): Partial<Bod
       ? { kind: 'linear', n, step: [Number(v.dx), Number(v.dy), Number(v.dz)] }
       : v.pattern === 'circular'
         ? { kind: 'circular', n, angle: Number(v.angle), center: [Number(v.cx), Number(v.cy)] }
-        : { kind: 'none' };
+        : v.pattern === 'grid'
+          ? { kind: 'grid', nx: Math.max(1, n), ny: Math.max(1, Number(v.ny)), dx: Number(v.dx), dy: Number(v.dy) }
+          : { kind: 'none' };
   return { pattern };
 }
 

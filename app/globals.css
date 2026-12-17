@@ -412,3 +412,11 @@ input.formula { color: var(--accent); font-family: ui-monospace, monospace; }
 .designs > .muted { margin: 0 0 10px; font-size: 13px; }
 .designs-cards .card-main { padding: 14px 16px 4px; }
 .designs-cards .card-foot { display: flex; justify-content: space-between; align-items: center; }
+
+/* Colour layers of an image body. */
+.color-layers { width: 100%; font-size: 12px; margin: 8px 0; border-collapse: collapse; }
+.color-layers th { text-align: left; font-weight: 500; color: var(--muted); padding: 2px 4px; }
+.color-layers td { padding: 2px 4px; vertical-align: middle; white-space: nowrap; }
+.color-layers .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; border: 1px solid #0006; }
+.color-layers select { max-width: 150px; }
+.color-layers input[type=number] { width: 60px; }
