@@ -26,8 +26,8 @@ ok('free label avoids reserved and taken', freeLabel(params, '姓名') === '姓�
 
 ok('values', paramValue(p, params[0]) === 'Amy' && paramValue(p, params[1]) === 'MyFont.ttf' && paramValue(p, params[2]) === '#184c3d' && paramValue(p, params[3]) === '是' && paramValue(p, params[4]) === '65');
 
-let r = setParamValue(p, params[0], 'Kenny');
-ok('set text', r.project && r.project.bodies[1].shape.text === 'Kenny' && p.bodies[1].shape.text === 'Amy');
+let r = setParamValue(p, params[0], 'Ben');
+ok('set text', r.project && r.project.bodies[1].shape.text === 'Ben' && p.bodies[1].shape.text === 'Amy');
 r = setParamValue(p, params[1], 'Noto Sans TC 粗體');
 ok('set font by built-in label', r.project && r.project.bodies[1].shape.font === 'noto-sans-tc-bold');
 r = setParamValue(p, params[1], 'MyFont.ttf');

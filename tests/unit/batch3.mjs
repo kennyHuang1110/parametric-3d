@@ -28,11 +28,11 @@ const tpl = parseCsv(studioBatchTemplate(p, 'leaf'));
 ok('template header', tpl[0].join() === '檔名,數量,姓名,字型,主色,月亮裝飾,長度,厚度', tpl[0].join());
 ok('template row has current values', tpl[1].join() === 'leaf,1,Amy,Noto Sans TC 粗體,#184c3d,是,65,3', tpl[1].join());
 
-const csv = ['檔名,姓名,數量,字型,主色,月亮裝飾,長度', 'leaf-amy,Amy,2,Noto Sans TC 粗體,#184C3D,是,65', 'leaf-kenny,Kenny,1,Noto Sans TC 粗體,#23394A,否,60'].join('\n');
+const csv = ['檔名,姓名,數量,字型,主色,月亮裝飾,長度', 'leaf-amy,Amy,2,Noto Sans TC 粗體,#184C3D,是,65', 'leaf-ben,Ben,1,Noto Sans TC 粗體,#23394A,否,60'].join('\n');
 const r = parseStudioBatch(csv, p, () => undefined, (i) => `row-${i}`);
-ok('two rows → three files with unique names', !r.error && r.rows.map((x) => x.name).join() === 'leaf-amy-1,leaf-amy-2,leaf-kenny', r.error ?? r.rows.map((x) => x.name).join());
+ok('two rows → three files with unique names', !r.error && r.rows.map((x) => x.name).join() === 'leaf-amy-1,leaf-amy-2,leaf-ben', r.error ?? r.rows.map((x) => x.name).join());
 ok('copies share the row\'s project', r.rows[0].project === r.rows[1].project && r.rows[0].line === 2 && r.rows[1].line === 2);
-ok('values applied: text, colour, visibility, variable', r.rows[2].project.bodies[1].shape.text === 'Kenny' && r.rows[2].project.bodies[0].color === '#23394a' && r.rows[2].project.bodies[2].hidden === true && r.rows[2].project.vars[0].expr === '60');
+ok('values applied: text, colour, visibility, variable', r.rows[2].project.bodies[1].shape.text === 'Ben' && r.rows[2].project.bodies[0].color === '#23394a' && r.rows[2].project.bodies[2].hidden === true && r.rows[2].project.vars[0].expr === '60');
 ok('no errors on good rows', r.rows.every((x) => x.errors.length === 0), JSON.stringify(r.rows.map((x) => x.errors)));
 
 const bad = parseStudioBatch(['檔名,姓名,數量,字型,主色,月亮裝飾', 'a,Amy,0,Noto Sans TC 粗體,#184C3D,是', 'b,Amy,2,Comic Sans,#184C3D,是', 'c,Amy,1,Noto Sans TC 粗體,green,是', 'd,Amy,1,Noto Sans TC 粗體,#184C3D,maybe', 'e,Amy,x,,,'].join('\n'), p, () => undefined, (i) => `row-${i}`);
