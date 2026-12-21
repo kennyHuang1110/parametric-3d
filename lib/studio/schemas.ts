@@ -2,6 +2,7 @@
  * Body fields as ordinary param schemas, so the inspector reuses ParamPanel
  * (number fields, sliders, selects, the model-file field).
  */
+import { PROFILE_LABELS } from './sweep';
 import { p, type ParamSchema, type Values } from '../template';
 import { ROLE_LABELS } from './image-body';
 import { FASTENER_LABELS, FIT_LABELS, METRIC_SIZES, type FastenerType, type Fit } from '../hardware';
@@ -34,10 +35,19 @@ export const SHAPE_SCHEMAS: Record<ShapeKind, ParamSchema> = {
       options: [
         { value: 'extrude', label: '擠出（拉高）' },
         { value: 'revolve', label: '旋轉（繞 Y 軸轉一圈）' },
+        { value: 'sweep', label: '掃掠（截面沿輪廓走）' },
       ],
-      help: '旋轉：草圖 Y 軸變成立起來的軸，只用 X > 0 那一半，適合做杯子、花瓶、把手。',
+      help: '旋轉：草圖 Y 軸變成立起來的軸，只用 X > 0 那一半，適合做杯子、花瓶、把手。掃掠：把第一個輪廓當路徑，一個固定的截面沿著它走，適合理線槽、邊框、把手條。',
     }),
-    h: { ...len('高度', 10, 0.2, 500), visibleIf: (v) => v.mode !== 'revolve' },
+    profile: {
+      ...p.select({ label: '截面', default: 'rect', options: (Object.keys(PROFILE_LABELS) as (keyof typeof PROFILE_LABELS)[]).map((value) => ({ value, label: PROFILE_LABELS[value] })) }),
+      visibleIf: (v) => v.mode === 'sweep',
+    },
+    pw: { ...len('截面寬（或直徑）', 6, 0.4, 200), visibleIf: (v) => v.mode === 'sweep' },
+    ph: { ...len('截面高', 4, 0.4, 200), visibleIf: (v) => v.mode === 'sweep' && (v.profile === 'rect' || v.profile === 'channel') },
+    pwall: { ...len('壁厚', 1.2, 0.4, 20), visibleIf: (v) => v.mode === 'sweep' && (v.profile === 'channel' || v.profile === 'tube') },
+    open: { ...p.boolean({ label: '不封閉（最後一點不接回第一點）', default: false, help: '打勾：路徑從第一點走到最後一點就停，兩端是平的。不打勾：繞輪廓一圈。' }), visibleIf: (v) => v.mode === 'sweep' },
+    h: { ...len('高度', 10, 0.2, 500), visibleIf: (v) => v.mode === 'extrude' },
     dir: p.select({
       label: '方向', default: 'up',
       options: [
@@ -45,13 +55,13 @@ export const SHAPE_SCHEMAS: Record<ShapeKind, ParamSchema> = {
         { value: 'down', label: '往內（−Z）' },
         { value: 'both', label: '兩邊各一半' },
       ],
-      visibleIf: (v) => v.mode !== 'revolve',
+      visibleIf: (v) => v.mode === 'extrude',
       help: '在面上畫的草圖，挖洞時選「往內」。',
     }),
-    taper: p.number({ label: '頂端大小', unit: '%', min: 0, max: 400, step: 1, default: 100, visibleIf: (v) => v.mode !== 'revolve', help: '小於 100 會越往上越小（以草圖原點為中心縮）。' }),
-    twist: p.number({ label: '扭轉', unit: '°', min: -720, max: 720, step: 5, default: 0, visibleIf: (v) => v.mode !== 'revolve' }),
+    taper: p.number({ label: '頂端大小', unit: '%', min: 0, max: 400, step: 1, default: 100, visibleIf: (v) => v.mode === 'extrude', help: '小於 100 會越往上越小（以草圖原點為中心縮）。' }),
+    twist: p.number({ label: '扭轉', unit: '°', min: -720, max: 720, step: 5, default: 0, visibleIf: (v) => v.mode === 'extrude' }),
     angle: p.number({ label: '旋轉角度', unit: '°', min: 1, max: 360, step: 1, default: 360, visibleIf: (v) => v.mode === 'revolve' }),
-    grow: p.number({ label: '輪廓外擴', unit: 'mm', min: -20, max: 20, step: 0.1, default: 0, visibleIf: (v) => v.mode !== 'revolve', help: '整圈往外（正）或往內（負）移動。挖工具槽時填間隙，例如 0.5。' }),
+    grow: p.number({ label: '輪廓外擴', unit: 'mm', min: -20, max: 20, step: 0.1, default: 0, visibleIf: (v) => v.mode === 'extrude', help: '整圈往外（正）或往內（負）移動。挖工具槽時填間隙，例如 0.5。' }),
   },
   mesh: {
     ref: p.mesh({ label: '模型檔', help: '檔案只存在這個瀏覽器裡。' }),

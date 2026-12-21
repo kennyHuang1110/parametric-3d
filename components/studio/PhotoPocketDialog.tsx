@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GrayImage } from '@/lib/image';
 import { fitBin, findSheet, PAPERS, quarterTurn, rectify, traceTool, type Pt, type Quad } from '@/lib/photo-trace';
-import { makeBody, type Body } from '@/lib/studio/types';
+import { makeBody, SWEEP_DEFAULTS, type Body } from '@/lib/studio/types';
 
 /** Longest side the photo is worked on at, px: enough for a fraction of a mm on A4. */
 const MAX_SIDE = 1400;
@@ -129,7 +129,7 @@ export default function PhotoPocketDialog({ existing, onAdd, onClose }: { existi
       name: '工具槽',
       op: 'cut',
       pos: [0, 0, H],
-      shape: { kind: 'sketch', loops: [loop.map(([x, y]) => [x, y, 0])], dims: [], mode: 'extrude', h: depth, dir: 'down', taper: 100, twist: 0, angle: 360, grow: clearance },
+      shape: { kind: 'sketch', loops: [loop.map(([x, y]) => [x, y, 0])], dims: [], mode: 'extrude', h: depth, dir: 'down', taper: 100, twist: 0, angle: 360, grow: clearance, ...SWEEP_DEFAULTS },
     });
     if (finger) {
       // A round notch across the narrow side, so a finger gets under the tool from either side.

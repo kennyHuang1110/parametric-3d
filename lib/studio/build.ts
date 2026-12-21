@@ -6,6 +6,7 @@
  * away from earlier parts (so parts stay disjoint and keep their own colour);
  * a cut or intersect body applies to every part before it.
  */
+import { pathPoints, profileHalfWidth, profileSection, sweepIssues, sweepSolid } from './sweep';
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import type { RawMesh, TextOptions, Values } from '../template';
 import { repairMesh } from '../mesh-repair';
@@ -280,6 +281,17 @@ export function shapeSolid(s: Shape, deps: SceneDeps, note?: (msg: string) => vo
       return cs.extrude(pos(s.depth, '厚度'));
     }
     case 'sketch': {
+      if (s.mode === 'sweep') {
+        const loop = s.loops.find((l) => l.length >= 2);
+        if (!loop) throw new Error('掃掠需要一個至少兩個點的輪廓當路徑');
+        const w = pos(s.pw, '截面寬'), h = pos(s.ph, '截面高');
+        const closed = !s.open && loop.length >= 3;
+        const path = pathPoints(loop, !closed);
+        const half = profileHalfWidth(s.profile, w);
+        for (const i of sweepIssues(path, closed, half)) note?.(i.text);
+        if (s.loops.filter((l) => l.length >= 2).length > 1) note?.('掃掠只用第一個輪廓當路徑，其他輪廓沒有用到');
+        return sweepSolid(M, path, closed, profileSection(M, s.profile, w, h, pos(s.pwall, '壁厚')), half);
+      }
       const twist = s.mode === 'revolve' ? 0 : Number(s.twist) || 0;
       let cs = sketchSection(M, s.loops, twist ? 1 : 0);
       if (cs.isEmpty()) throw new Error('草圖是空的（點太少或線交錯）');

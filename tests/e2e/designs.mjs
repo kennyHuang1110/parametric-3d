@@ -93,7 +93,8 @@ await clickText('.studio-top-actions button', '新設計');
 await sleep(300);
 await page.goto(base + '/', { waitUntil: 'networkidle0' });
 await page.waitForSelector('.designs-cards .card a', { timeout: 30000 });
-await page.click('.designs-cards .card a');
+// Click the link itself: 繼續上次 appears after load and moves the cards, so a click by position can land on another card.
+await page.evaluate(() => document.querySelector('.designs-cards .card a').click());
 await page.waitForSelector('.studio-add-grid button', { timeout: 60000 });
 await settle();
 // T06: a design with exposed fields opens for quick customising.

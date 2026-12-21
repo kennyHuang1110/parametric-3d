@@ -16,6 +16,7 @@ import { SHAPE_SCHEMAS } from './schemas';
 import { cleanDims, rectLoop, type Dim, type Loop } from './sketch';
 import { ROLE_LABELS, type ImageShape, type RegionPick, LAYER_ROLE_LABELS, type LayerRole, type LayerSetting } from './image-body';
 import { cleanColors, type ColorPlan } from './colors';
+import type { SweepProfile } from './sweep';
 
 export type Vec3 = [number, number, number];
 export type Op = 'add' | 'cut' | 'intersect';
@@ -52,7 +53,8 @@ export type Shape =
       loops: Loop[];
       /** Dimensions and constraints (editor only; the geometry is the points). */
       dims: Dim[];
-      mode: 'extrude' | 'revolve';
+      /** sweep: the first outline is a path, a section runs along it. */
+      mode: 'extrude' | 'revolve' | 'sweep';
       h: number;
       /** Extrude along +Z, −Z (into the face it was drawn on) or both ways. */
       dir: 'up' | 'down' | 'both';
@@ -61,6 +63,13 @@ export type Shape =
       twist: number;
       /** Revolve angle around the sketch's Y axis. */
       angle: number;
+      /** Sweep: the section that runs along the path, its width (or diameter), height and wall. */
+      profile: SweepProfile;
+      pw: number;
+      ph: number;
+      pwall: number;
+      /** Sweep: leave out the edge from the last point back to the first (a rail, not a ring). */
+      open: boolean;
       /** Outline moved outward (+) or inward (−) by this many mm before extruding: a clearance around a traced shape. */
       grow: number;
     }
@@ -151,6 +160,9 @@ export const SHAPE_LABELS: Record<ShapeKind, string> = {
   split: '分割',
 };
 
+/** Sweep fields of a sketch at their defaults (spread into sketch shapes written by code). */
+export const SWEEP_DEFAULTS = { profile: 'rect' as SweepProfile, pw: 6, ph: 4, pwall: 1.2, open: false };
+
 export const OP_LABELS: Record<Op, string> = { add: '加', cut: '挖', intersect: '交集' };
 
 const PALETTE = ['#e8e2d6', '#4f8fd8', '#e67e22', '#27ae60', '#c0392b', '#8e6cc9', '#f1c40f'];
@@ -170,7 +182,7 @@ export function defaultShape(kind: ShapeKind): Shape {
     case 'text':
       return { kind, text: '你好', size: 10, depth: 2, font: DEFAULT_FONT, spacing: 0, bold: 0, arcR: 0, arcSide: 'top', arcTurn: 0, fitW: 0, minSize: 4 };
     case 'sketch':
-      return { kind, loops: [rectLoop(30, 20)], dims: [], mode: 'extrude', h: 10, dir: 'up', taper: 100, twist: 0, angle: 360, grow: 0 };
+      return { kind, loops: [rectLoop(30, 20)], dims: [], mode: 'extrude', h: 10, dir: 'up', taper: 100, twist: 0, angle: 360, grow: 0, ...SWEEP_DEFAULTS };
     case 'fastener':
       return { ...DEFAULT_FASTENER };
     case 'split':

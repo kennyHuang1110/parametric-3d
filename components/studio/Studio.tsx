@@ -1,5 +1,6 @@
 'use client';
 
+import { SWEEP_DEFAULTS } from '@/lib/studio/types';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
@@ -47,6 +48,7 @@ import { canvasThumb } from '@/lib/presets-client';
 import ColorField from '../ColorField';
 import CheckWalk from '../CheckWalk';
 import PhotoPocketDialog from './PhotoPocketDialog';
+import VersionsDialog from './VersionsDialog';
 import { DEFAULT_SHOWCASE, normalizeShowcase, type ShowcaseSettings } from '@/lib/showcase';
 import { downloadPicture, ShowcaseBar } from '../Showcase';
 import { issueText, orderIssues, stepIssue } from '@/lib/issues';
@@ -133,6 +135,7 @@ export default function Studio() {
   const [batchOpen, setBatchOpen] = useState(false);
   const [savingDesign, setSavingDesign] = useState(false);
   const [photoOpen, setPhotoOpen] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const [designName, setDesignName] = useState('');
   /** True for the frames in which the preview is captured: no selection highlight or gizmo in the picture. */
   const [capturing, setCapturing] = useState(false);
@@ -441,7 +444,7 @@ export default function Studio() {
       name: `面上草圖 ${project.bodies.filter((b) => b.shape.kind === 'sketch').length + 1}`,
       pos: [r(point[0]), r(point[1]), r(point[2])],
       rot: faceRotation(normal),
-      shape: { kind: 'sketch', loops: [rectLoop(20, 20)], dims: [], mode: 'extrude', h: 5, dir: 'up', taper: 100, twist: 0, angle: 360, grow: 0 },
+      shape: { kind: 'sketch', loops: [rectLoop(20, 20)], dims: [], mode: 'extrude', h: 5, dir: 'up', taper: 100, twist: 0, angle: 360, grow: 0, ...SWEEP_DEFAULTS },
     });
     setSketching(useStudio.getState().selected);
   };
@@ -612,6 +615,9 @@ export default function Studio() {
             <div className="menu-sep" role="separator" />
             <button type="button" role="menuitem" onClick={() => setBatchOpen(true)} disabled={!project.bodies.length}>
               批次客製…
+            </button>
+            <button type="button" role="menuitem" onClick={() => setVersionsOpen(true)}>
+              版本…
             </button>
             <input
               ref={fileRef}
@@ -1069,6 +1075,22 @@ export default function Studio() {
         onStl={() => downloadBlob(toBinaryStl(parts), `${safeFileName(stamp())}.stl`)}
         on3mf={() => void export3mf()}
       />
+      {versionsOpen && (
+        <VersionsDialog
+          project={project}
+          busy={busy}
+          stats={!busy && stats && parts.length ? { size: stats.size, volume: stats.volume, grams, parts: parts.length } : null}
+          onClose={() => setVersionsOpen(false)}
+          onOpen={(v) => {
+            // A commit, not a load: opening an old version is one undo step away from where you were.
+            useStudio.getState().commit(structuredClone(v.project));
+            useStudio.getState().select(null);
+            setVersionsOpen(false);
+            setFileMsg(`已開啟版本「${v.name}」（按復原回到剛才的設計）`);
+            setFitKey((n) => n + 1);
+          }}
+        />
+      )}
       {photoOpen && (
         <PhotoPocketDialog
           existing={project.bodies}
