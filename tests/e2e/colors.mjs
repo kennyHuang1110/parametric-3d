@@ -31,6 +31,8 @@ await page.evaluate(() => {
 });
 await page.reload({ waitUntil: 'networkidle0' });
 await page.waitForSelector('.color-plan', { timeout: 60000 }); await settle(1500);
+// The colour plan and the checks live in the 檢查 tab.
+await page.click('[data-pane-tab="check"]'); await sleep(300);
 const cdp = await page.createCDPSession();
 await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
 let x = await export3mf();

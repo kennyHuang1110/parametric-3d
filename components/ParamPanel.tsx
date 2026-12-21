@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { evaluate, isPlainNumber, type Vars } from '@/lib/expr';
 import { MAX_MESH_BYTES, putMesh } from '@/lib/mesh-store';
 import { MESH_EXTENSIONS } from '@/lib/mesh-import';
+import { useUiPref } from '@/lib/ui-prefs';
 import { isImageValue, parseMeshValue, type ImageParam, type MeshParam, type NumberParam, type ParamDef, type ParamSchema, type ParamValue, type Values } from '@/lib/template';
 
 interface ParamPanelProps {
@@ -14,6 +15,14 @@ interface ParamPanelProps {
   idPrefix?: string;
   /** Number fields also take formulas of these variables. */
   formulas?: Formulas;
+  /** Params shown first under 常用設定 (in this order); the rest go under a collapsible 進階設定. */
+  quick?: string[];
+  /** Two colour params offered as two-colour swatches (one step sets both). */
+  colorPair?: [string, string];
+  /** Several values in one change (a swatch). Falls back to onChange per key. */
+  onChangeMany?: (patch: Values) => void;
+  /** Values to compare with: a field that differs is marked and gets a 還原 link. */
+  baseline?: Values;
 }
 
 export interface Formulas {
@@ -25,29 +34,98 @@ export interface Formulas {
   error?: (key: string) => string | undefined;
 }
 
-export default function ParamPanel({ schema, values, onChange, idPrefix = '', formulas }: ParamPanelProps) {
-  // Group params, keeping the order they were declared in.
-  const groups = new Map<string, [string, ParamDef][]>();
-  for (const entry of Object.entries(schema)) {
-    const [, def] = entry;
-    if (def.visibleIf && !def.visibleIf(values)) continue;
-    const g = def.group ?? '一般';
-    if (!groups.has(g)) groups.set(g, []);
-    groups.get(g)!.push(entry);
-  }
+/** Two-colour sets for plate + text. Names say what they look like; the codes can be changed after. */
+export const COLOR_PAIRS: { name: string; colors: [string, string] }[] = [
+  { name: '森林', colors: ['#1f3a2a', '#e6cba0'] },
+  { name: '海軍藍', colors: ['#1f2f4a', '#f2efe6'] },
+  { name: '石墨', colors: ['#2b2b2b', '#f29a4a'] },
+];
 
-  return (
-    <div className="params">
-      {[...groups].map(([group, entries]) => (
-        <fieldset key={group} className="param-group">
-          <legend>{group}</legend>
-          {entries.map(([key, def]) => (
-            <Field key={key} id={idPrefix + key} def={def} value={values[key]} onChange={(v) => onChange(key, v)} formula={formulas && { ...formulas, key }} />
-          ))}
-        </fieldset>
-      ))}
+const same = (a: ParamValue | undefined, b: ParamValue | undefined) => (typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : a === b);
+const show = (v: ParamValue | undefined) => (typeof v === 'boolean' ? (v ? '開' : '關') : typeof v === 'string' && v.length > 24 ? `${v.slice(0, 24)}…` : String(v));
+
+export default function ParamPanel({ schema, values, onChange, idPrefix = '', formulas, quick, colorPair, onChangeMany, baseline }: ParamPanelProps) {
+  const [advOpen, setAdvOpen] = useUiPref<boolean>(`advanced:${idPrefix || 'params'}`, false);
+  const visible = (def: ParamDef) => !def.visibleIf || def.visibleIf(values);
+  const field = (key: string, def: ParamDef) => {
+    const base = baseline?.[key];
+    const changed = baseline !== undefined && base !== undefined && !same(base, values[key]) && !formulas?.get(key);
+    return (
+      <div key={key} className={`pf${changed ? ' changed' : ''}`}>
+        <Field id={idPrefix + key} def={def} value={values[key]} onChange={(v) => onChange(key, v)} formula={formulas && { ...formulas, key }} />
+        {changed && (
+          <button type="button" className="link field-reset" aria-label={`還原「${def.label}」為 ${show(base)}`} onClick={() => onChange(key, base!)}>
+            ↺ 還原（{show(base)}）
+          </button>
+        )}
+      </div>
+    );
+  };
+  const swatches = colorPair && schema[colorPair[0]] && schema[colorPair[1]] && (
+    <div className="field pair-swatches" key="pair">
+      <span className="label">{schema[colorPair[0]].label}與{schema[colorPair[1]].label}</span>
+      <div className="pair-row" role="group" aria-label="雙色配色">
+        {COLOR_PAIRS.map((p) => {
+          const on = same(values[colorPair[0]], p.colors[0]) && same(values[colorPair[1]], p.colors[1]);
+          return (
+            <button
+              key={p.name}
+              type="button"
+              className={on ? 'secondary on' : 'secondary'}
+              aria-pressed={on}
+              title={`${p.colors[0]} ＋ ${p.colors[1]}`}
+              onClick={() => {
+                const patch = { [colorPair[0]]: p.colors[0], [colorPair[1]]: p.colors[1] };
+                if (onChangeMany) onChangeMany(patch);
+                else for (const [k, v] of Object.entries(patch)) onChange(k, v);
+              }}
+            >
+              <i className="pair-chip" style={{ background: `linear-gradient(135deg, ${p.colors[0]} 50%, ${p.colors[1]} 50%)` }} aria-hidden="true" />
+              {p.name}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
+  // Group params, keeping the order they were declared in.
+  const grouped = (entries: [string, ParamDef][]) => {
+    const groups = new Map<string, [string, ParamDef][]>();
+    for (const entry of entries) {
+      const g = entry[1].group ?? '一般';
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g)!.push(entry);
+    }
+    return [...groups].map(([group, list]) => (
+      <fieldset key={group} className="param-group">
+        <legend>{group}</legend>
+        {list.map(([key, def]) => field(key, def))}
+      </fieldset>
+    ));
+  };
+
+  if (quick?.length) {
+    const first = quick.filter((k) => schema[k] && visible(schema[k])).map((k) => [k, schema[k]] as [string, ParamDef]);
+    const rest = Object.entries(schema).filter(([k, d]) => !quick.includes(k) && visible(d));
+    return (
+      <div className="params">
+        <fieldset className="param-group quick-group">
+          <legend>常用設定</legend>
+          {first.map(([k, d]) => (colorPair && k === colorPair[0] ? [swatches, field(k, d)] : field(k, d)))}
+        </fieldset>
+        {rest.length > 0 && (
+          <details className="advanced" open={advOpen} onToggle={(e) => setAdvOpen((e.currentTarget as HTMLDetailsElement).open)}>
+            <summary>
+              進階設定 · {rest.slice(0, 3).map(([, d]) => d.label).join('、')}
+              {rest.length > 3 ? ` 等 ${rest.length} 項` : ''}
+            </summary>
+            {grouped(rest)}
+          </details>
+        )}
+      </div>
+    );
+  }
+  return <div className="params">{grouped(Object.entries(schema).filter(([, d]) => visible(d)))}</div>;
 }
 
 function Field({

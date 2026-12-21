@@ -5,6 +5,8 @@ export default defineTemplate({
   name: '名牌 / 鑰匙圈',
   description: '中英文字名牌，可做凸字、刻字或雙色嵌入，匯出 3MF 多色列印。',
   fonts: ['noto-sans-tc-bold'],
+  quick: ['text', 'fontSize', 'style', 'plateColor', 'textColor', 'hole'],
+  colorPair: ['plateColor', 'textColor'],
   params: {
     text: p.text({ label: '文字', default: '你好 Hello', maxLength: 24, group: '文字' }),
     fontSize: p.number({ label: '字級', unit: 'mm', min: 5, max: 40, step: 0.5, default: 12, group: '文字' }),

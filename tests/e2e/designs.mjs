@@ -78,7 +78,7 @@ await sleep(300);
 ok('text body shows Kenny', (await page.$eval('#param-shape-text', (e) => e.value)) === 'Kenny');
 
 // Save as my design, then open it from the library in this browser.
-await clickText('.studio-top-actions button', '存為我的設計');
+await clickText('.studio-top-actions button', '存到這個瀏覽器（我的設計）…');
 await typeIn('input[aria-label="設計名稱"]', '名牌設計');
 ok('saved message', (await page.$eval('.file-msg', (e) => e.innerText).catch(() => '')).includes('已存為我的設計'));
 await page.goto(base + '/', { waitUntil: 'networkidle0' });
@@ -96,7 +96,29 @@ await page.waitForSelector('.designs-cards .card a', { timeout: 30000 });
 await page.click('.designs-cards .card a');
 await page.waitForSelector('.studio-add-grid button', { timeout: 60000 });
 await settle();
-ok('opened from the library: bodies and fields back', (await page.$$('.studio-tree > ol > li')).length === 3 && (await labels()).join() === '姓名,字型 文字 1,顏色 方塊 1,裝飾,長度', (await labels()).join());
+// T06: a design with exposed fields opens for quick customising.
+const quickLabels = () => page.$$eval('.quick-params .quick-label', (es) => es.map((e) => e.innerText));
+ok('opened from the library in quick mode with its fields', (await page.$eval('.ws', (e) => e.dataset.mode)) === 'quick' && (await quickLabels()).join() === '姓名,字型 文字 1,顏色 方塊 1,裝飾,長度', (await quickLabels()).join());
+ok('quick mode hides the timeline column', !(await page.$eval('.ws', (e) => e.classList.contains('has-left'))));
+await typeIn('input[aria-label="姓名 的值"]', 'Bob');
+ok('changed field offers 還原 to the saved value', (await page.$$eval('.quick-params .field-reset', (es) => es.map((e) => e.innerText).join())).includes('還原（Kenny）'));
+// Switch to full editing: same data, nothing rebuilt from scratch, history intact.
+await clickText('.mode-switch button', '完整編輯');
+await sleep(300);
+ok('full editing: bodies and field definitions back', (await page.$$('.studio-tree > ol > li')).length === 3 && (await labels()).join() === '姓名,字型 文字 1,顏色 方塊 1,裝飾,長度', (await labels()).join());
+await page.evaluate(() => [...document.querySelectorAll('.studio-tree .tree-name')].find((e) => e.innerText.trim() === '文字 1').closest('button').click());
+await sleep(300);
+ok('the quick edit is in the project', (await page.$eval('#param-shape-text', (e) => e.value)) === 'Bob');
+// Undo right after the mode switch reverts the edit: switching modes is not a history step.
+await clickText('.topbar-actions button', '復原');
+await settle();
+ok('undo brings Kenny back', (await page.$eval('#param-shape-text', (e) => e.value)) === 'Kenny');
+await clickText('.topbar-actions button', '重做');
+await settle();
+ok('redo gives Bob again', (await page.$eval('#param-shape-text', (e) => e.value)) === 'Bob');
+const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('p3d:designs'))[0].project.bodies.find((b) => b.shape.kind === 'text').shape.text);
+ok('the saved design was not overwritten', saved === 'Kenny', saved);
+await typeIn('#param-shape-text', 'Kenny');
 ok('url cleaned', !(await page.evaluate(() => location.search)));
 
 // Batch with param columns and copies: 2 + 1 → 3 files, names numbered; bad rows flagged.

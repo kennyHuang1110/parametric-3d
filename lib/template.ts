@@ -159,6 +159,13 @@ export interface Template<S extends ParamSchema = ParamSchema> {
   params: S;
   /** Fonts the worker must load before build (ids from lib/fonts.ts). */
   fonts?: string[];
+  /**
+   * Quick customising: the params shown first (in this order); the rest go
+   * under 進階設定. Without it every param shows in its group as before.
+   */
+  quick?: (keyof S & string)[];
+  /** Two colour params that are usually changed together (plate + text): offers two-colour swatches. */
+  colorPair?: [keyof S & string, keyof S & string];
   /** Return true when valid, or an error message for the panel. */
   validate?: (v: ValuesOf<S>) => true | string;
   /** Must be pure: same values → same geometry. */

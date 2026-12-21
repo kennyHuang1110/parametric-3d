@@ -28,6 +28,8 @@ export type Gate = {
   blocked: string[];
   /** Things worth knowing that do not stop the download. */
   warnings: string[];
+  /** The body to go to for the first blocking reason (a formula or a failed step), if any. */
+  focus?: string;
 };
 
 export function exportGate(i: GateInput): Gate {
@@ -40,7 +42,8 @@ export function exportGate(i: GateInput): Gate {
   for (const n of i.steps) (n.level === 'error' ? blocked : warnings).push(`「${i.name(n.bodyId)}」：${n.msg}`);
   if (!i.busy && !i.error && i.partCount === 0) blocked.push('模型是空的');
   if (i.overBed) warnings.push(`超出 ${i.overBed} 的成型範圍`);
-  return { blocked, warnings };
+  const focus = i.formulaErrors.find((e) => e.bodyId)?.bodyId ?? i.steps.find((n) => n.level === 'error')?.bodyId;
+  return focus ? { blocked, warnings, focus } : { blocked, warnings };
 }
 
 /** Tooltip text for a disabled export button. */

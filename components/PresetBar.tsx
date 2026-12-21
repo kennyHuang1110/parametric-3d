@@ -91,10 +91,10 @@ export default function PresetBar({
   };
 
   return (
-    <section className="presets" aria-label="Preset">
+    <section className="presets" aria-label="預設組">
       <div className="presets-row">
         <select
-          aria-label="選擇 preset"
+          aria-label="選擇預設組"
           value={active?.name ?? ''}
           onChange={(e) => {
             const p = presets.find((x) => x.name === e.target.value);
@@ -102,7 +102,7 @@ export default function PresetBar({
             else onCurrentChange(null);
           }}
         >
-          <option value="">{presets.length ? '— 選擇 preset —' : '— 尚無 preset —'}</option>
+          <option value="">{presets.length ? '— 選擇預設組 —' : '— 尚無預設組 —'}</option>
           {presets.map((p) => (
             <option key={p.name} value={p.name}>
               {p.name}
@@ -118,13 +118,13 @@ export default function PresetBar({
           }}
           disabled={busy}
         >
-          另存
+          另存預設組
         </button>
       </div>
 
       {active && (
         <div className="presets-status">
-          <span>{modified ? '已修改，尚未儲存' : '與 preset 相同'}</span>
+          <span>{modified ? '已修改，尚未儲存' : '與預設組相同'}</span>
           <span className="presets-actions">
             {modified && (
               <button type="button" className="link" onClick={onOverwriteCurrent} disabled={busy}>
@@ -148,7 +148,7 @@ export default function PresetBar({
           <input
             type="text"
             className="text-input"
-            aria-label="preset 名稱"
+            aria-label="預設組名稱"
             placeholder="例如：抽屜 80×60"
             value={name}
             maxLength={60}

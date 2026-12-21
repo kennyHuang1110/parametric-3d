@@ -4,13 +4,14 @@ import { useState } from 'react';
 import { FONTS, parseFontValue } from '@/lib/fonts';
 import { freeLabel, paramValue, setParamValue, type ExposedKind, type ExposedParam } from '@/lib/studio/params';
 import { useStudio } from '@/lib/studio/store';
+import type { Project } from '@/lib/studio/types';
 
 /**
  * The design's exposed fields ("可調欄位"): a short panel of the things it is
  * meant to be changed by. Also the batch CSV's columns. Any variable, text
  * body (text or font), or body (colour, visibility) can be exposed.
  */
-export default function ParamsPanel() {
+export default function ParamsPanel({ quick = false, baseline = null }: { quick?: boolean; baseline?: Project | null } = {}) {
   const s = useStudio();
   const p = s.project;
   const params = p.params ?? [];
@@ -55,12 +56,14 @@ export default function ParamsPanel() {
   const baseName = (c: { kind: ExposedKind; name: string; target: string }) =>
     c.kind === 'var' ? c.target : c.kind === 'text' ? p.bodies.find((b) => b.id === c.target)?.name ?? '文字' : c.name.replace(/：.*$/, '') + ' ' + (p.bodies.find((b) => b.id === c.target)?.name ?? '');
 
-  if (!params.length && !candidates.length) return null;
+  if (!quick && !params.length && !candidates.length) return null;
+  // Quick customising: what differs from the design as opened / saved gets a 還原.
+  const baseValue = (e: ExposedParam) => (baseline ? paramValue(baseline, e) : undefined);
   return (
-    <section className="params-panel">
+    <section className={`params-panel${quick ? ' quick-params' : ''}`}>
       <h2>
-        可調欄位
-        <span className="muted">（這個設計要換的東西；也是批次 CSV 的欄位）</span>
+        {quick ? '快速客製' : '可調欄位'}
+        {!quick && <span className="muted">（這個設計要換的東西；也是批次 CSV 的欄位）</span>}
       </h2>
       {params.length === 0 && <p className="muted">還沒有。從下面挑一個加進來，之後只要改這裡（或用批次 CSV）就能換出不同版本。</p>}
       <ul className="params-list">
@@ -68,7 +71,11 @@ export default function ParamsPanel() {
           const value = paramValue(p, e);
           return (
             <li key={e.label}>
-              <input className="param-label" aria-label={`可調欄位 ${i + 1} 名稱`} defaultValue={e.label} onBlur={(ev) => rename(i, ev.target.value)} onKeyDown={(ev) => ev.key === 'Enter' && (ev.target as HTMLInputElement).blur()} />
+              {quick ? (
+                <span className="param-label quick-label">{e.label}</span>
+              ) : (
+                <input className="param-label" aria-label={`可調欄位 ${i + 1} 名稱`} defaultValue={e.label} onBlur={(ev) => rename(i, ev.target.value)} onKeyDown={(ev) => ev.key === 'Enter' && (ev.target as HTMLInputElement).blur()} />
+              )}
               {e.kind === 'var' && (
                 <input type="text" inputMode="decimal" aria-label={`${e.label} 的值`} defaultValue={value} key={value} onBlur={(ev) => ev.target.value !== value && setValue(e, ev.target.value)} onKeyDown={(ev) => ev.key === 'Enter' && (ev.target as HTMLInputElement).blur()} />
               )}
@@ -96,15 +103,22 @@ export default function ParamsPanel() {
                   <span>{value === '是' ? '顯示' : '隱藏'}</span>
                 </label>
               )}
-              <button type="button" className="link" aria-label={`移除可調欄位 ${e.label}`} title="不再當可調欄位（物件本身不變）" onClick={() => setParams(params.filter((_, j) => j !== i))}>
-                ✕
-              </button>
+              {!quick && (
+                <button type="button" className="link" aria-label={`移除可調欄位 ${e.label}`} title="不再當可調欄位（物件本身不變）" onClick={() => setParams(params.filter((_, j) => j !== i))}>
+                  ✕
+                </button>
+              )}
+              {quick && baseValue(e) !== undefined && baseValue(e) !== value && (
+                <button type="button" className="link field-reset" aria-label={`還原「${e.label}」為 ${baseValue(e)}`} onClick={() => setValue(e, baseValue(e)!)}>
+                  ↺ 還原（{baseValue(e)}）
+                </button>
+              )}
               {err[e.label] && <small className="help error-text">{err[e.label]}</small>}
             </li>
           );
         })}
       </ul>
-      {candidates.length > 0 && (
+      {!quick && candidates.length > 0 && (
         <div className="params-add">
           {open ? (
             <select

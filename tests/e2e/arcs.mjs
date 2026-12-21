@@ -25,7 +25,10 @@ const click = async ([x, y]) => { await page.mouse.click(x, y); await sleep(250)
 const esc = async () => { await page.keyboard.press('Escape'); await sleep(200); };
 const drag = async ([x, y], [dx, dy]) => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 }); await page.mouse.move(x + dx, y + dy, { steps: 4 }); await page.mouse.up(); await settle(); };
 /** mm → screen px, from two known points of loop 0. */
+/** Zoom the sketch view out a little so points outside the starting shape are on screen, whatever the editor size. */
+const zoomOut = async () => { const b = await page.$eval('.sketch-editor svg', (e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }); await page.mouse.move(b[0], b[1]); await page.mouse.wheel({ deltaY: 400 }); await sleep(300); };
 const mapper = async () => {
+  await zoomOut();
   const L = await raw();
   const [a, b] = [L[0][0], L[0][2]];
   const [pa, pb] = [await ptPx(0, 0), await ptPx(0, 2)];

@@ -115,7 +115,7 @@ await A.page.select('select[aria-label="列印物件"]', id2);
 await A.settle();
 
 // Saved and reopened in a clean browser: objects survive.
-await A.clickText('.studio-top-actions button', '存成專案檔');
+await A.clickText('.studio-top-actions button', '下載專案檔（.p3d.json）');
 await sleep(2000);
 const projFile = path.join(A.dl, fs.readdirSync(A.dl).find((f) => f.endsWith('.p3d.json')));
 const saved = JSON.parse(fs.readFileSync(projFile, 'utf8'));

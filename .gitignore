@@ -9,3 +9,4 @@ exports/
 .DS_Store
 examples/
 /*.png
+/parametric-3d-ui-review.html

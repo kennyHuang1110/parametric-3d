@@ -88,14 +88,14 @@ const p2b = await posOf('方塊 2');
 ok('stacked along X with a 5 mm gap: plate 2 at −25+15+5+15 = 10', p2b[0] === 10, JSON.stringify(p2b));
 // Group them: both rows tagged; leaving the group removes the tag.
 await selectRow('方塊 1'); await selectRow('方塊 2', true);
-await clickText('.align-panel button', '群組');
+await clickText('.align-panel button', '編輯群組');
 await sleep(300);
-ok('group tags on both rows', (await tags()).filter((t) => t.startsWith('群組')).length === 2, (await tags()).join());
+ok('group tags on both rows', (await tags()).filter((t) => t.startsWith('編輯群組')).length === 2, (await tags()).join());
 await selectRow('方塊 2');
 ok('inspector shows the group note', await page.evaluate(() => !!document.querySelector('.group-note')));
-await clickText('.group-note button', '退出群組');
+await clickText('.group-note button', '退出編輯群組');
 await sleep(300);
-ok('one left in the group', (await tags()).filter((t) => t.startsWith('群組')).length === 1);
+ok('one left in the group', (await tags()).filter((t) => t.startsWith('編輯群組')).length === 1);
 ok('no console errors', logs.length === 0, logs.join('\n'));
 await browser.close();
 process.exitCode = fails ? 1 : 0;

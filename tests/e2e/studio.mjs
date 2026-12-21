@@ -63,7 +63,7 @@ console.log('7 after reload:', await hud());
 // 8. export buttons produce downloads
 const cdp = await page.createCDPSession();
 await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: path.resolve('downloads-studio') });
-await clickText('.hud-actions button', '匯出 3MF'); await clickText('.hud-actions button', '匯出 STL'); await clickText('.studio-top-actions button', '存成專案檔'); await sleep(2000);
+await clickText('.hud-actions button', '匯出 3MF'); await clickText('.hud-actions button', '匯出 STL'); await clickText('.studio-top-actions button', '下載專案檔（.p3d.json）'); await sleep(2000);
 const fs = await import('node:fs');
 console.log('8 downloads:', fs.readdirSync('downloads-studio').map((f) => f + ':' + fs.statSync(path.join('downloads-studio', f)).size).join(', '));
 console.log('--- errors ---\n' + (logs.join('\n') || '(none)'));

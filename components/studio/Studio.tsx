@@ -43,6 +43,12 @@ import { FONTS, FONT_EXTENSIONS, MAX_FONT_BYTES, parseFontValue } from '@/lib/fo
 import { alignMoves, distributeMoves, stackMoves, worldBox, type Axis, type Box3, type Edge } from '@/lib/studio/align';
 import { putFont } from '@/lib/mesh-store';
 import { getDesign, saveDesign } from '@/lib/studio/designs';
+import { estimate } from '@/lib/estimate';
+import { checkWarnings, printStatus, shortPrinterName } from '@/lib/print-status';
+import { useMedia, useUiPref } from '@/lib/ui-prefs';
+import TopBar from '../TopBar';
+import ActionBar from '../ActionBar';
+import PaneTabs, { usePaneScroll, type PaneId } from '../PaneTabs';
 import { fastenerSummary } from '@/lib/hardware';
 import ParamsPanel from './ParamsPanel';
 import { objectSizes } from '@/lib/geometry-types';
@@ -84,7 +90,12 @@ export default function Studio() {
   const partial = upToIx >= 0 && upToIx < project.bodies.length - 1;
   const [error, setError] = useState<string | null>(null);
   const [buildId, setBuildId] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [busyFlag, setBusy] = useState(false);
+  // The project the result on screen was built from. Compared during render, so an edit marks the
+  // preview stale at once (before the rebuild effect runs) and no export can pick up the old model.
+  const requested = useRef<Project | null>(null);
+  const [doneFor, setDoneFor] = useState<Project | null>(null);
+  const busy = busyFlag || doneFor !== project;
   const [fitKey, setFitKey] = useState(0);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [showMarks, setShowMarks] = useState(true);
@@ -111,6 +122,19 @@ export default function Studio() {
   const [batchOpen, setBatchOpen] = useState(false);
   const [savingDesign, setSavingDesign] = useState(false);
   const [designName, setDesignName] = useState('');
+  // Workspace: the side tab, open side columns, quick customising vs full editing.
+  const [tab, setTab] = useState<PaneId>('props');
+  const [expand, setExpand] = useState<'' | 'stage' | 'panel'>('');
+  const [leftOpen, setLeftOpen] = useUiPref('studio:left', true);
+  const [rightOpen, setRightOpen] = useUiPref('studio:right', true);
+  const [addOpen, setAddOpen] = useUiPref('studio:add', true);
+  const [editMode, setEditMode] = useState<'full' | 'quick'>('full');
+  /** The design as it was opened or last saved: quick customising marks what differs from it. */
+  const [designBase, setDesignBase] = useState<Project | null>(null);
+  const narrow = useMedia('(max-width: 767px)');
+  const panes = usePaneScroll(tab);
+  /** Set before selecting from the check list, so the tab stays on the checks. */
+  const keepTab = useRef(false);
   // /studio?design=<id>: open one of "my designs" (a copy; the saved one stays as it was).
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get('design');
@@ -122,8 +146,13 @@ export default function Studio() {
     if (st.project.bodies.length && !confirm(`開啟我的設計「${d.name}」會取代目前的設計（可以按復原找回來）。繼續？`)) return;
     st.load(structuredClone(d.project));
     setDesignName(d.name);
+    setDesignBase(structuredClone(d.project));
     setFitKey((n) => n + 1);
-    setFileMsg(`已開啟我的設計「${d.name}」`);
+    // A design with exposed fields opens for quick customising; without, in full editing with a pointer to where fields are set up.
+    if (d.project.params?.length) {
+      setEditMode('quick');
+      setFileMsg(`已開啟我的設計「${d.name}」：改右邊的欄位就能換出新版本`);
+    } else setFileMsg(`已開啟我的設計「${d.name}」（還沒有可調欄位，可以在「物件」裡的可調欄位新增）`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
@@ -137,6 +166,7 @@ export default function Studio() {
       createSceneBuilder((r, more) => {
         // Still busy when a newer project is queued: the parts below are not its result.
         setBusy(more);
+        if (!more) setDoneFor(requested.current);
         if (r.ok) {
           setParts(r.parts);
           setTools(r.tools);
@@ -153,6 +183,7 @@ export default function Studio() {
   );
   useEffect(() => {
     setBusy(true);
+    requested.current = project;
     build(partial ? { ...project, bodies: project.bodies.slice(0, upToIx + 1) } : project, sketching);
   }, [project, build, sketching, partial, upToIx]);
   // The step previewed up to was deleted: show everything again.
@@ -211,6 +242,19 @@ export default function Studio() {
       clearTimeout(t);
     };
   }, [buildId, parts.length, print.overhangDeg, print.minWall, print.minRing]);
+  const lastSel = useRef<string | null>(null);
+  useEffect(() => {
+    if (!selected || selected === lastSel.current) {
+      lastSel.current = selected;
+      return;
+    }
+    lastSel.current = selected;
+    panes.toTop('props');
+    if (keepTab.current) keepTab.current = false;
+    else if (editMode === 'full') setTab('props');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
+
   // A problem picked from the print checks (cleared by the next build).
   const [focus, setFocus] = useState<Focus | null>(null);
   useEffect(() => setFocus(null), [buildId]);
@@ -220,6 +264,9 @@ export default function Studio() {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.closest('input, textarea, select, [contenteditable]')) return;
+      // Menus and dialogs handle their own keys (Esc closes them; Delete must not delete a body).
+      if (el.closest('[role=menu], [role=dialog], .modal, .more-menu') || document.querySelector('.modal')) return;
+      if (e.isComposing) return;
       const st = useStudio.getState();
       const k = e.key.toLowerCase();
       if (k === 'escape' && !sketchingRef.current) setPicking(false);
@@ -372,209 +419,303 @@ export default function Studio() {
     setFileMsg(bad.length ? `有 ${bad.length} 個模型檔損毀：${bad.join('、')}` : stored ? `已開啟，還原 ${stored} 個模型檔` : '已開啟');
   };
 
+  // The action bar's status line and summary (same rules as the export buttons).
+  const analysed = !!analysis && analysis.buildId === buildId;
+  const status = printStatus({
+    partCount: parts.length,
+    busy,
+    blocked: gate.blocked,
+    analysed,
+    warnings: [...gate.warnings, ...(analysed && analysis ? checkWarnings(analysis, print, parts.length) : [])],
+  });
+  const grams = parts.length ? parts.reduce((n, p) => n + estimate(p.volume, p.area, print).grams, 0) : null;
+  const quick = editMode === 'quick';
+  const others = s.multi.map((id) => project.bodies.find((b) => b.id === id)).filter((b): b is Body => !!b);
+  const goCheck = () => {
+    setTab('check');
+    if (!rightOpen) setRightOpen(true);
+  };
+
   return (
-    <div className={`editor studio${sketchBody ? ' sketching' : ''}`}>
-      <header className="topbar">
-        <Link href="/" className="back">
-          ← 模板庫
-        </Link>
-        <h1>自由設計</h1>
-        <label className="printer">
-          <span>印表機</span>
-          <select
-            value={printer.id}
-            onChange={(e) => {
-              const next = printerById(e.target.value);
-              if (!next) return;
-              setPrinter(next);
-              savePrinterId(next.id);
-            }}
-          >
-            {PRINTERS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="studio-top-actions">
-          <button type="button" className="secondary" onClick={s.undo} disabled={!s.past.length} title="Ctrl+Z">
-            復原
-          </button>
-          <button type="button" className="secondary" onClick={s.redo} disabled={!s.future.length} title="Ctrl+Y">
-            重做
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              if (!project.bodies.length || confirm('清空目前的設計？（可以按復原找回來）')) s.load({ version: 1, bodies: [] });
-            }}
-          >
-            新設計
-          </button>
-          <button type="button" className="secondary" onClick={() => fileRef.current?.click()}>
-            開啟專案…
-          </button>
-          {fileMsg && (
-            <span className="muted file-msg" role="status">
-              {fileMsg}
-            </span>
-          )}
-          <button type="button" className="secondary" onClick={() => void exportProject()} disabled={!project.bodies.length}>
-            存成專案檔
-          </button>
-          <button type="button" className="secondary" onClick={() => setBatchOpen(true)} disabled={!project.bodies.length} title="用 CSV 換名字、換變數，一次產生很多個">
-            批次客製…
-          </button>
-          {savingDesign ? (
-            <form
-              className="save-design"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const r = saveDesign(designName, project);
-                if (!r.ok) return setError(r.error);
-                setSavingDesign(false);
-                setFileMsg(`已存為我的設計「${designName.trim()}」（在模板庫可以再開）`);
+    <div
+      className={`ws editor studio${quick ? ' quick' : ' has-left'}${sketchBody ? ' sketching' : ''}`}
+      data-tab={quick && tab === 'objects' ? 'props' : tab}
+      data-left={leftOpen ? undefined : 'closed'}
+      data-right={rightOpen ? undefined : 'closed'}
+      data-expand={expand || undefined}
+      data-mode={editMode}
+    >
+      <TopBar
+        title={designName || '自由設計'}
+        fullTitle={designName ? `自由設計・${designName}` : '自由設計'}
+        printer={shortPrinterName(printer.name)}
+        menuLabel="專案"
+        menuClassName="studio-top-actions"
+        actions={
+          <>
+            {(project.params?.length ?? 0) > 0 && (
+              <div className="segmented mode-switch" role="group" aria-label="編輯模式">
+                <button type="button" className={quick ? 'on' : 'secondary'} aria-pressed={quick} onClick={() => setEditMode('quick')}>
+                  快速客製
+                </button>
+                <button type="button" className={quick ? 'secondary' : 'on'} aria-pressed={!quick} onClick={() => setEditMode('full')}>
+                  完整編輯
+                </button>
+              </div>
+            )}
+            <button type="button" className="secondary" onClick={s.undo} disabled={!s.past.length} title="Ctrl+Z">
+              復原
+            </button>
+            <button type="button" className="secondary" onClick={s.redo} disabled={!s.future.length} title="Ctrl+Y">
+              重做
+            </button>
+          </>
+        }
+        menu={
+          <>
+            <label className="printer">
+              <span>印表機</span>
+              <select
+                value={printer.id}
+                onChange={(e) => {
+                  const next = printerById(e.target.value);
+                  if (!next) return;
+                  setPrinter(next);
+                  savePrinterId(next.id);
+                }}
+              >
+                {PRINTERS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="menu-sep" role="separator" />
+            <button type="button" role="menuitem" className="narrow-only" onClick={s.undo} disabled={!s.past.length}>
+              復原
+            </button>
+            <button type="button" role="menuitem" className="narrow-only" onClick={s.redo} disabled={!s.future.length}>
+              重做
+            </button>
+            {(project.params?.length ?? 0) > 0 && (
+              <button type="button" role="menuitem" className="narrow-only" onClick={() => setEditMode(quick ? 'full' : 'quick')}>
+                {quick ? '切到完整編輯' : '切到快速客製'}
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                if (!project.bodies.length || confirm('清空目前的設計？（可以按復原找回來）')) {
+                  s.load({ version: 1, bodies: [] });
+                  setDesignName('');
+                  setDesignBase(null);
+                  setEditMode('full');
+                }
               }}
             >
-              <input aria-label="設計名稱" value={designName} autoFocus maxLength={60} placeholder="設計名稱" onChange={(e) => setDesignName(e.target.value)} />
-              <button type="submit" className="secondary" disabled={!designName.trim()}>
-                存
-              </button>
-              <button type="button" className="link" onClick={() => setSavingDesign(false)}>
-                取消
-              </button>
-            </form>
-          ) : (
-            <button type="button" className="secondary" onClick={() => setSavingDesign(true)} disabled={!project.bodies.length} title="存在這個瀏覽器的「我的設計」，之後從模板庫開啟；可調欄位一起存">
-              存為我的設計
+              新設計
             </button>
+            <button type="button" role="menuitem" onClick={() => fileRef.current?.click()}>
+              開啟專案檔…
+            </button>
+            <div className="menu-sep" role="separator" />
+            <p className="menu-note">存到這個瀏覽器：之後從模板庫的「我的設計」開啟。下載專案檔：帶到別台電腦或備份（模型檔、字型一起打包）。</p>
+            <button type="button" role="menuitem" onClick={() => setSavingDesign(true)} disabled={!project.bodies.length}>
+              存到這個瀏覽器（我的設計）…
+            </button>
+            <button type="button" role="menuitem" onClick={() => void exportProject()} disabled={!project.bodies.length}>
+              下載專案檔（.p3d.json）
+            </button>
+            <div className="menu-sep" role="separator" />
+            <button type="button" role="menuitem" onClick={() => setBatchOpen(true)} disabled={!project.bodies.length}>
+              批次客製…
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onChange={(e) => {
+                void importProject(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+          </>
+        }
+      />
+
+      <div className="side">
+        <PaneTabs
+          tabs={
+            quick
+              ? [
+                  { id: 'props', label: '客製' },
+                  { id: 'check', label: '檢查', badge: status.level === 'warn' ? String(status.items.length) : undefined },
+                ]
+              : [
+                  { id: 'objects', label: '物件' },
+                  { id: 'props', label: '屬性' },
+                  { id: 'check', label: '檢查', badge: status.level === 'warn' ? String(status.items.length) : undefined },
+                ]
+          }
+          active={quick && tab === 'objects' ? 'props' : tab}
+          onChange={setTab}
+          extra={
+            narrow ? (
+              <button type="button" className="link pane-extra stage-size" onClick={() => setExpand(expand === 'stage' ? '' : 'stage')}>
+                {expand === 'stage' ? '縮小預覽' : '放大預覽'}
+              </button>
+            ) : undefined
+          }
+        />
+
+        {!quick && (
+          <aside className="pane pane-objects sidebar" aria-label="物件" {...panes.register('objects')}>
+            <details className="studio-add" open={addOpen} onToggle={(e) => setAddOpen((e.currentTarget as HTMLDetailsElement).open)}>
+              <summary>
+                <h2>新增</h2>
+              </summary>
+              <div className="studio-add-grid">
+                {ADDABLE.map((k) => (
+                  <button key={k} type="button" className="secondary" onClick={() => (k === 'sketch' ? addSketch() : s.add(k))}>
+                    {SHAPE_LABELS[k]}
+                  </button>
+                ))}
+              </div>
+              <select
+                value=""
+                aria-label="加入模板"
+                onChange={(e) => {
+                  const t = getTemplate(e.target.value);
+                  if (t) s.add('template', { name: t.name, shape: { kind: 'template', templateId: t.id, values: {} } });
+                }}
+              >
+                <option value="">加入模板…</option>
+                {TEMPLATE_CHOICES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </details>
+
+            <section className="studio-tree">
+              <h2>時間軸（由上往下套用）</h2>
+              {project.bodies.length === 0 && <p className="muted">還沒有東西。從上面新增一個形狀開始。</p>}
+              <ol>
+                {project.bodies.map((b, i) => {
+                  const bad = stepNotes.get(b.id) ?? [];
+                  const level = bad.some((n) => n.level === 'error') ? 'error' : bad.length ? 'warn' : '';
+                  const after = partial && i > upToIx;
+                  return (
+                    <li key={b.id} className={`${b.id === selected ? 'active' : ''}${s.multi.includes(b.id) ? ' multi' : ''}${b.hidden ? ' hidden-body' : ''}${after ? ' after-step' : ''}`} data-status={level || 'ok'}>
+                      <button type="button" className="tree-main" aria-current={b.id === selected ? 'true' : undefined} title="點選；Ctrl+點 加入多選" onClick={(e) => (e.ctrlKey || e.metaKey ? s.toggleMulti(b.id) : s.select(b.id))}>
+                        <span className={`op op-${b.op}`}>{OP_LABELS[b.op]}</span>
+                        <span className="swatch" style={{ background: b.op === 'add' ? b.color : 'transparent' }} />
+                        <span className="tree-name">{b.name}</span>
+                        {b.object && b.op === 'add' && <span className="obj-tag" title="列印物件（3MF 裡的一件）">{objectName(project, b.object)}</span>}
+                        {b.op !== 'add' && b.targets && <span className="obj-tag target-tag" title="作用對象">{targetLabel(project, b)}</span>}
+                        {b.group && <span className="obj-tag group-tag" title="編輯群組：在預覽拖曳時一起移動">編輯群組 {groupNo(project, b.group)}</span>}
+                        {level && (
+                          <span className={`step-flag step-${level}`} title={bad.map((n) => n.msg).join('\n')} aria-label={level === 'error' ? '錯誤' : '注意'}>
+                            {level === 'error' ? '✕' : '!'}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className={`link${upTo === b.id && partial ? ' on' : ''}`}
+                        title={upTo === b.id && partial ? '顯示全部步驟' : '只預覽到這一步（後面的先不套用）'}
+                        aria-label={`預覽到「${b.name}」`}
+                        disabled={i === project.bodies.length - 1 && !partial}
+                        onClick={() => setUpTo(upTo === b.id && partial ? null : b.id)}
+                      >
+                        到此
+                      </button>
+                      <button type="button" className="link" title={b.hidden ? '顯示' : '隱藏（暫時不套用）'} onClick={() => s.update(b.id, { hidden: !b.hidden })}>
+                        {b.hidden ? '顯示' : '隱藏'}
+                      </button>
+                      <button type="button" className="link" title="往前" aria-label={`「${b.name}」往前`} disabled={i === 0} onClick={() => s.reorder(b.id, -1)}>
+                        ↑
+                      </button>
+                      <button type="button" className="link" title="往後" aria-label={`「${b.name}」往後`} disabled={i === project.bodies.length - 1} onClick={() => s.reorder(b.id, 1)}>
+                        ↓
+                      </button>
+                      {bad.length > 0 && (
+                        <ul className="step-notes">
+                          {bad.map((n, k) => (
+                            <li key={k} className={`step-${n.level}`}>
+                              {n.msg}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+
+            <ParamsPanel />
+            <VarsPanel vars={formulaInfo.vars} errors={varErrors} />
+          </aside>
+        )}
+
+        <aside className="pane pane-props" aria-label={quick ? '快速客製' : '屬性'} {...panes.register('props')}>
+          {quick ? (
+            <>
+              <ParamsPanel quick baseline={designBase} />
+              <p className="help">只改這幾個欄位就能換出一個版本。要改形狀、位置或新增物件，按上方「完整編輯」。這裡的修改不會改到存好的設計，除非再「存到這個瀏覽器」。</p>
+              <button type="button" className="secondary" onClick={() => setEditMode('full')}>
+                完整編輯
+              </button>
+            </>
+          ) : body ? (
+            <>
+              {others.length > 0 && <AlignPanel anchor={body} others={others} local={local} />}
+              <Inspector key={body.id} body={body} vars={formulaInfo.vars} errors={formulaInfo.errors} onDrop={() => dropToBed(body)} onSketch={() => setSketching(body.id)} />
+            </>
+          ) : (
+            <div className="pane-empty">
+              <p>點預覽或時間軸裡的物件，在這裡改它的屬性。</p>
+              <p>
+                {project.bodies.length} 個物件
+                {parts.length ? `・${objectSizes(parts).size} 件成品・${parts.length} 個部件` : ''}
+              </p>
+              <button type="button" className="secondary" onClick={() => setTab('objects')}>
+                新增物件
+              </button>
+            </div>
           )}
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".json,application/json"
-            hidden
-            onChange={(e) => {
-              void importProject(e.target.files?.[0]);
-              e.target.value = '';
+        </aside>
+
+        <aside className="pane pane-check" aria-label="檢查" {...panes.register('check')}>
+          {parts.length > 0 && <ColorPanel plan={plan} parts={parts} onChange={(c) => s.commit({ ...useStudio.getState().project, colors: c }, 'colors')} />}
+          <PrintPanel
+            parts={parts}
+            analysis={analysed ? analysis : null}
+            settings={print}
+            onSettingsChange={(p) => {
+              setPrint(p);
+              writeJson('p3d:print', p);
+            }}
+            overBed={overBed}
+            printerName={printer.name}
+            showMarks={showMarks}
+            onShowMarksChange={setShowMarks}
+            onFocus={(it) => {
+              setFocus({ center: it.center, min: it.min, max: it.max, key: Date.now() });
+              const id = parts[it.part]?.bodyId;
+              // Stay on the check list: the preview moves, the body is selected for later.
+              keepTab.current = true;
+              if (id) s.select(id);
             }}
           />
-        </div>
-      </header>
-
-      <aside className="sidebar">
-        <section className="studio-add">
-          <h2>新增</h2>
-          <div className="studio-add-grid">
-            {ADDABLE.map((k) => (
-              <button key={k} type="button" className="secondary" onClick={() => (k === 'sketch' ? addSketch() : s.add(k))}>
-                {SHAPE_LABELS[k]}
-              </button>
-            ))}
-          </div>
-          <select
-            value=""
-            aria-label="加入模板"
-            onChange={(e) => {
-              const t = getTemplate(e.target.value);
-              if (t) s.add('template', { name: t.name, shape: { kind: 'template', templateId: t.id, values: {} } });
-            }}
-          >
-            <option value="">加入模板…</option>
-            {TEMPLATE_CHOICES.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </section>
-
-        <ParamsPanel />
-        <VarsPanel vars={formulaInfo.vars} errors={varErrors} />
-
-        <section className="studio-tree">
-          <h2>時間軸（由上往下套用）</h2>
-          {project.bodies.length === 0 && <p className="muted">還沒有東西。從上面新增一個形狀開始。</p>}
-          <ol>
-            {project.bodies.map((b, i) => {
-              const bad = stepNotes.get(b.id) ?? [];
-              const level = bad.some((n) => n.level === 'error') ? 'error' : bad.length ? 'warn' : '';
-              const after = partial && i > upToIx;
-              return (
-              <li key={b.id} className={`${b.id === selected ? 'active' : ''}${s.multi.includes(b.id) ? ' multi' : ''}${b.hidden ? ' hidden-body' : ''}${after ? ' after-step' : ''}`} data-status={level || 'ok'}>
-                <button type="button" className="tree-main" title="點選；Ctrl+點 加入多選" onClick={(e) => (e.ctrlKey || e.metaKey ? s.toggleMulti(b.id) : s.select(b.id))}>
-                  <span className={`op op-${b.op}`}>{OP_LABELS[b.op]}</span>
-                  <span className="swatch" style={{ background: b.op === 'add' ? b.color : 'transparent' }} />
-                  <span className="tree-name">{b.name}</span>
-                  {b.object && b.op === 'add' && <span className="obj-tag" title="列印物件">{objectName(project, b.object)}</span>}
-                  {b.op !== 'add' && b.targets && <span className="obj-tag target-tag" title="作用對象">{targetLabel(project, b)}</span>}
-                  {b.group && <span className="obj-tag group-tag" title="群組：拖曳時一起移動">群組 {groupNo(project, b.group)}</span>}
-                  {level && (
-                    <span className={`step-flag step-${level}`} title={bad.map((n) => n.msg).join('\n')} aria-label={level === 'error' ? '錯誤' : '注意'}>
-                      {level === 'error' ? '✕' : '!'}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className={`link${upTo === b.id && partial ? ' on' : ''}`}
-                  title={upTo === b.id && partial ? '顯示全部步驟' : '只預覽到這一步（後面的先不套用）'}
-                  aria-label={`預覽到「${b.name}」`}
-                  disabled={i === project.bodies.length - 1 && !partial}
-                  onClick={() => setUpTo(upTo === b.id && partial ? null : b.id)}
-                >
-                  到此
-                </button>
-                <button type="button" className="link" title={b.hidden ? '顯示' : '隱藏（暫時不套用）'} onClick={() => s.update(b.id, { hidden: !b.hidden })}>
-                  {b.hidden ? '顯示' : '隱藏'}
-                </button>
-                <button type="button" className="link" title="往前" disabled={i === 0} onClick={() => s.reorder(b.id, -1)}>
-                  ↑
-                </button>
-                <button type="button" className="link" title="往後" disabled={i === project.bodies.length - 1} onClick={() => s.reorder(b.id, 1)}>
-                  ↓
-                </button>
-                {bad.length > 0 && (
-                  <ul className="step-notes">
-                    {bad.map((n, k) => (
-                      <li key={k} className={`step-${n.level}`}>
-                        {n.msg}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </li>
-              );
-            })}
-          </ol>
-        </section>
-
-        {body && s.multi.length > 0 && <AlignPanel anchor={body} others={s.multi.map((id) => project.bodies.find((b) => b.id === id)).filter((b): b is Body => !!b)} local={local} />}
-        {body && <Inspector key={body.id} body={body} vars={formulaInfo.vars} errors={formulaInfo.errors} onDrop={() => dropToBed(body)} onSketch={() => setSketching(body.id)} />}
-
-        {parts.length > 0 && <ColorPanel plan={plan} parts={parts} onChange={(c) => s.commit({ ...useStudio.getState().project, colors: c }, 'colors')} />}
-
-        <PrintPanel
-          parts={parts}
-          analysis={analysis?.buildId === buildId ? analysis : null}
-          settings={print}
-          onSettingsChange={(p) => {
-            setPrint(p);
-            writeJson('p3d:print', p);
-          }}
-          overBed={overBed}
-          printerName={printer.name}
-          showMarks={showMarks}
-          onShowMarksChange={setShowMarks}
-          onFocus={(it) => {
-            setFocus({ center: it.center, min: it.min, max: it.max, key: Date.now() });
-            const id = parts[it.part]?.bodyId;
-            if (id) s.select(id);
-          }}
-        />
-      </aside>
+          {!parts.length && <p className="pane-empty">模型生成後會在這裡列出檢查結果與多色設定。</p>}
+        </aside>
+      </div>
 
       <main className="stage">
         <div className="studio-view">
@@ -589,7 +730,7 @@ export default function Studio() {
               const st = useStudio.getState();
               const b = st.project.bodies.find((x) => x.id === id);
               if (!b) return;
-              // A grouped body carries the rest of its group along (position only).
+              // A body in an editing group carries the rest of its group along (position only).
               const delta = b.group ? (place.pos.map((v, k) => v - b.pos[k]) as Vec3) : null;
               if (delta && delta.some((v) => Math.abs(v) > 1e-9)) {
                 const bodies = st.project.bodies.map((x) => {
@@ -606,7 +747,7 @@ export default function Studio() {
             bed={printer.bed}
             overBed={overBed}
             fitKey={fitKey}
-            marks={showMarks && analysis?.buildId === buildId ? analysis.parts : null}
+            marks={showMarks && analysed && analysis ? analysis.parts : null}
             picking={picking}
             onPickFace={sketchOnFace}
             onPickCancel={() => setPicking(false)}
@@ -636,165 +777,181 @@ export default function Studio() {
           />
         )}
 
-        <div className="gizmo-bar" role="toolbar" aria-label="操作模式">
-          {(
-            [
-              ['translate', '移動', 'W'],
-              ['rotate', '旋轉', 'E'],
-              ['scale', '縮放', 'R'],
-            ] as const
-          ).map(([m, label, key]) => (
-            <button key={m} type="button" className={s.mode === m ? 'on' : 'secondary'} onClick={() => s.setMode(m)} title={key}>
-              {label}
-            </button>
-          ))}
-          <label className="field-check">
-            <input type="checkbox" checked={s.snap} onChange={(e) => s.setSnap(e.target.checked)} />
-            <span>對齊（1 mm／15°）</span>
-          </label>
-          <button
-            type="button"
-            className={picking ? 'on' : 'secondary'}
-            disabled={!parts.length || !!sketching || measuring}
-            onClick={() => setPicking((v) => !v)}
-            title="點模型上的一個平面，在那個面上畫草圖"
-          >
-            在面上畫草圖
-          </button>
-          {picking && <span className="pick-hint">點模型上的一個平面…（Esc 取消）</span>}
-          <button type="button" className="secondary" onClick={() => setFitKey((n) => n + 1)} title="F">
-            看全部
-          </button>
-          <button
-            type="button"
-            className={section.on ? 'on' : 'secondary'}
-            disabled={!parts.length}
-            onClick={() => setSection((v) => ({ ...v, on: !v.on, pos: v.on ? v.pos : middle(v.axis) }))}
-            title="用一個平面把模型切開，看裡面的壁厚、孔的位置"
-          >
-            剖面
-          </button>
-          <button
-            type="button"
-            className={measuring ? 'on' : 'secondary'}
-            disabled={!parts.length || picking}
-            onClick={() => {
-              setMeasuring((v) => !v);
-              setMeasurePts([]);
-            }}
-            title="點模型上的兩個點量距離（靠近角點會吸附）"
-          >
-            量測
-          </button>
-          {section.on && (
-            <span className="section-bar">
-              <select aria-label="剖面方向" value={section.axis} onChange={(e) => { const axis = e.target.value as Section['axis']; setSection((v) => ({ ...v, axis, pos: middle(axis) })); }}>
-                <option value="x">X（左右切）</option>
-                <option value="y">Y（前後切）</option>
-                <option value="z">Z（上下切）</option>
-              </select>
-              <input
-                type="range"
-                aria-label="剖面位置"
-                min={extent[axisIx][0]}
-                max={extent[axisIx][1]}
-                step={0.1}
-                value={Math.min(extent[axisIx][1], Math.max(extent[axisIx][0], section.pos))}
-                onChange={(e) => setSection((v) => ({ ...v, pos: Number(e.target.value) }))}
-              />
-              <input
-                type="number"
-                className="section-pos"
-                aria-label="剖面位置數值"
-                step={0.1}
-                value={section.pos}
-                onChange={(e) => Number.isFinite(e.target.valueAsNumber) && setSection((v) => ({ ...v, pos: e.target.valueAsNumber }))}
-              />
-              <span className="unit">mm</span>
-              <button type="button" className="secondary" onClick={() => setSection((v) => ({ ...v, flip: !v.flip }))} title="改看另一半">
-                換另一半
+        <div className="stage-top">
+          <div className="gizmo-bar" role="toolbar" aria-label="操作模式">
+            {(
+              [
+                ['translate', '移動', 'W'],
+                ['rotate', '旋轉', 'E'],
+                ['scale', '縮放', 'R'],
+              ] as const
+            ).map(([m, label, key]) => (
+              <button key={m} type="button" className={s.mode === m ? 'on' : 'secondary'} aria-pressed={s.mode === m} onClick={() => s.setMode(m)} title={key}>
+                {label}
               </button>
-            </span>
-          )}
-          {measuring && (
-            <span className="measure-out" role="status" data-pts={JSON.stringify(measurePts)}>
-              {measurePts.length < 2
-                ? measurePts.length
-                  ? '再點第二個點…'
-                  : '點模型上的第一個點…（Esc 清除）'
-                : `${measureText(measurePts[0], measurePts[1])}（${measureDetail(measurePts[0], measurePts[1])}）`}
-            </span>
-          )}
-          {busy && <span className="muted">計算中…</span>}
-        </div>
-
-        {partial && (
-          <div className="banner banner-info banner-step" role="status">
-            只預覽到第 {upToIx + 1} 步「{project.bodies[upToIx].name}」，後面 {project.bodies.length - upToIx - 1} 步先不套用（匯出也停用）
-            <button type="button" className="link" onClick={() => setUpTo(null)}>
-              顯示全部
-            </button>
-          </div>
-        )}
-        {error ? (
-          <div className="banner banner-error" role="alert">
-            {error}（預覽顯示的是上一個有效結果）
-          </div>
-        ) : notes.length > 0 ? (
-          <div className="banner banner-warn" role="status">
-            {notes.join('；')}
-          </div>
-        ) : overBed ? (
-          <div className="banner banner-warn" role="status">
-            {overBedText}
-          </div>
-        ) : null}
-
-        <div className="hud">
-          {stats && parts.length ? (
-            <dl>
-              <div>
-                <dt>尺寸</dt>
-                <dd>{stats.size.map((v) => v.toFixed(1)).join(' × ')} mm</dd>
-              </div>
-              <div>
-                <dt>體積</dt>
-                <dd>{(stats.volume / 1000).toFixed(1)} cm³</dd>
-              </div>
-              <div>
-                <dt>三角面</dt>
-                <dd>{stats.triangles.toLocaleString()}</dd>
-              </div>
-              <div>
-                <dt>生成</dt>
-                <dd>{stats.ms.toFixed(0)} ms</dd>
-              </div>
-            </dl>
-          ) : (
-            <span />
-          )}
-          <div className="hud-actions">
-            {gate.blocked.length > 0 && (
-              <span className="muted export-why" role="status" title={gateTitle(gate)}>
-                {gate.blocked[0]}
-                {gate.blocked.length > 1 ? `（還有 ${gate.blocked.length - 1} 項）` : ''}
-              </span>
-            )}
+            ))}
+            <label className="field-check">
+              <input type="checkbox" checked={s.snap} onChange={(e) => s.setSnap(e.target.checked)} />
+              <span>對齊（1 mm／15°）</span>
+            </label>
             <button
               type="button"
-              className="secondary"
-              onClick={() => downloadBlob(toBinaryStl(parts), `${safeFileName(stamp())}.stl`)}
-              disabled={gate.blocked.length > 0}
-              title={gateTitle(gate)}
+              className={picking ? 'on' : 'secondary'}
+              disabled={!parts.length || !!sketching || measuring}
+              onClick={() => setPicking((v) => !v)}
+              title="點模型上的一個平面，在那個面上畫草圖"
             >
-              匯出 STL
+              在面上畫草圖
             </button>
-            <button type="button" onClick={() => void export3mf()} disabled={gate.blocked.length > 0} title={gateTitle(gate)}>
-              匯出 3MF
+            {picking && <span className="pick-hint">點模型上的一個平面…（Esc 取消）</span>}
+            <button type="button" className="secondary" onClick={() => setFitKey((n) => n + 1)} title="F">
+              看全部
             </button>
+            <button
+              type="button"
+              className={section.on ? 'on' : 'secondary'}
+              disabled={!parts.length}
+              onClick={() => setSection((v) => ({ ...v, on: !v.on, pos: v.on ? v.pos : middle(v.axis) }))}
+              title="用一個平面把模型切開，看裡面的壁厚、孔的位置"
+            >
+              剖面
+            </button>
+            <button
+              type="button"
+              className={measuring ? 'on' : 'secondary'}
+              disabled={!parts.length || picking}
+              onClick={() => {
+                setMeasuring((v) => !v);
+                setMeasurePts([]);
+              }}
+              title="點模型上的兩個點量距離（靠近角點會吸附）"
+            >
+              量測
+            </button>
+            {section.on && (
+              <span className="section-bar">
+                <select aria-label="剖面方向" value={section.axis} onChange={(e) => { const axis = e.target.value as Section['axis']; setSection((v) => ({ ...v, axis, pos: middle(axis) })); }}>
+                  <option value="x">X（左右切）</option>
+                  <option value="y">Y（前後切）</option>
+                  <option value="z">Z（上下切）</option>
+                </select>
+                <input
+                  type="range"
+                  aria-label="剖面位置"
+                  min={extent[axisIx][0]}
+                  max={extent[axisIx][1]}
+                  step={0.1}
+                  value={Math.min(extent[axisIx][1], Math.max(extent[axisIx][0], section.pos))}
+                  onChange={(e) => setSection((v) => ({ ...v, pos: Number(e.target.value) }))}
+                />
+                <input
+                  type="number"
+                  className="section-pos"
+                  aria-label="剖面位置數值"
+                  step={0.1}
+                  value={section.pos}
+                  onChange={(e) => Number.isFinite(e.target.valueAsNumber) && setSection((v) => ({ ...v, pos: e.target.valueAsNumber }))}
+                />
+                <span className="unit">mm</span>
+                <button type="button" className="secondary" onClick={() => setSection((v) => ({ ...v, flip: !v.flip }))} title="改看另一半">
+                  換另一半
+                </button>
+              </span>
+            )}
+            {measuring && (
+              <span className="measure-out" role="status" data-pts={JSON.stringify(measurePts)}>
+                {measurePts.length < 2
+                  ? measurePts.length
+                    ? '再點第二個點…'
+                    : '點模型上的第一個點…（Esc 清除）'
+                  : `${measureText(measurePts[0], measurePts[1])}（${measureDetail(measurePts[0], measurePts[1])}）`}
+              </span>
+            )}
+            {busy && <span className="muted">計算中…</span>}
           </div>
+
+          {partial && (
+            <div className="banner banner-info banner-step" role="status">
+              只預覽到第 {upToIx + 1} 步「{project.bodies[upToIx].name}」，後面 {project.bodies.length - upToIx - 1} 步先不套用（匯出也停用）
+              <button type="button" className="link" onClick={() => setUpTo(null)}>
+                顯示全部
+              </button>
+            </div>
+          )}
+          {error ? (
+            <div className="banner banner-error" role="alert">
+              {error}（預覽顯示的是上一個有效結果）
+            </div>
+          ) : notes.length > 0 ? (
+            <div className="banner banner-warn" role="status">
+              {notes.join('；')}
+            </div>
+          ) : overBed ? (
+            <div className="banner banner-warn" role="status">
+              {overBedText}
+            </div>
+          ) : null}
+          {fileMsg && (
+            <div className="banner banner-info file-msg" role="status">
+              {fileMsg}
+            </div>
+          )}
+          {savingDesign && (
+            <form
+              className="banner banner-info save-design"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const r = saveDesign(designName, project);
+                if (!r.ok) return setError(r.error);
+                setSavingDesign(false);
+                setDesignBase(structuredClone(project));
+                setFileMsg(`已存為我的設計「${designName.trim()}」（在模板庫可以再開）`);
+              }}
+            >
+              <span>存到這個瀏覽器，名稱：</span>
+              <input aria-label="設計名稱" value={designName} autoFocus maxLength={60} placeholder="設計名稱" onChange={(e) => setDesignName(e.target.value)} />
+              <button type="submit" className="secondary" disabled={!designName.trim()}>
+                存
+              </button>
+              <button type="button" className="link" onClick={() => setSavingDesign(false)}>
+                取消
+              </button>
+            </form>
+          )}
         </div>
+
+        {!quick && (
+          <button type="button" className="pane-toggle left" onClick={() => setLeftOpen(!leftOpen)} aria-label={leftOpen ? '收起物件欄' : '展開物件欄'} title={leftOpen ? '收起物件欄' : '展開物件欄'}>
+            {leftOpen ? '‹' : '›'}
+          </button>
+        )}
+        <button type="button" className="pane-toggle right" onClick={() => setRightOpen(!rightOpen)} aria-label={rightOpen ? '收起屬性欄' : '展開屬性欄'} title={rightOpen ? '收起屬性欄' : '展開屬性欄'}>
+          {rightOpen ? '›' : '‹'}
+        </button>
       </main>
+
+      <ActionBar
+        status={status}
+        onStatus={() => {
+          if (status.level === 'blocked' && gate.focus) {
+            s.select(gate.focus);
+            setEditMode('full');
+            setTab('props');
+            if (!rightOpen) setRightOpen(true);
+          } else if (status.level === 'blocked' && partial) setUpTo(null);
+          else goCheck();
+        }}
+        onCheck={goCheck}
+        stats={stats && parts.length ? stats : null}
+        grams={grams}
+        objects={objectSizes(parts).size}
+        parts={parts.length}
+        blockedTitle={gateTitle(gate)}
+        blockedWhy={gate.blocked.length ? `${gate.blocked[0]}${gate.blocked.length > 1 ? `（還有 ${gate.blocked.length - 1} 項）` : ''}` : null}
+        exportDisabled={gate.blocked.length > 0}
+        onStl={() => downloadBlob(toBinaryStl(parts), `${safeFileName(stamp())}.stl`)}
+        on3mf={() => void export3mf()}
+      />
       {batchOpen && <StudioBatchDialog project={project} bed={printer.bed} printerName={printer.name} onClose={() => setBatchOpen(false)} />}
     </div>
   );
@@ -834,30 +991,12 @@ function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars:
       </div>
       {body.group && (
         <p className="help group-note">
-          在群組 {groupNo(s.project, body.group)} 裡（{s.project.bodies.filter((b) => b.group === body.group).length} 個）：在預覽拖曳時整組一起移動。
+          在編輯群組 {groupNo(s.project, body.group)} 裡（{s.project.bodies.filter((b) => b.group === body.group).length} 個）：在預覽拖曳時整組一起移動。
           <button type="button" className="link" onClick={() => s.setGroup([id], null)}>
-            退出群組
+            退出編輯群組
           </button>
         </p>
       )}
-      <div className="field">
-        <span className="label">方式</span>
-        <div className="segmented" role="group" aria-label="方式">
-          {(Object.keys(OP_LABELS) as Op[]).map((op) => (
-            <button key={op} type="button" className={body.op === op ? 'on' : 'secondary'} onClick={() => s.update(id, { op })}>
-              {op === 'add' ? '加上' : op === 'cut' ? '挖掉' : '只留交集'}
-            </button>
-          ))}
-        </div>
-        <small className="help">挖掉、交集只影響時間軸上排在它前面的物件。</small>
-      </div>
-      {body.op === 'add' && (
-        <div className="field field-color">
-          <label htmlFor="body-color">顏色</label>
-          <input id="body-color" type="color" value={body.color} onChange={(e) => s.update(id, { color: e.target.value }, 'color')} />
-        </div>
-      )}
-
       {shape.kind === 'template' ? (
         <>
           <div className="field">
@@ -930,19 +1069,8 @@ function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars:
         </>
       )}
 
-      <fieldset className="param-group">
-        <legend>位置（mm）、角度、縮放</legend>
-        <ParamPanel
-          idPrefix="place-"
-          schema={PLACE_SCHEMA}
-          values={placeValues(body)}
-          formulas={fx('place')}
-          onChange={(k, v) => s.update(id, manual('place', k, withPlaceValue(body, k, Number(v))), `place:${k}`)}
-        />
-      </fieldset>
       {body.op !== 'add' && (
-        <fieldset className="param-group targets">
-          <legend>作用對象</legend>
+        <Section id="targets" className="targets" title="作用對象">
           <label className="printer">
             <span>{body.op === 'cut' ? '挖' : '交集'}</span>
             <select
@@ -991,11 +1119,37 @@ function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars:
             </label>
           )}
           <p className="help">只影響指定的物件，其他的不動。指定的物件被刪掉或移到它後面時，這一步會停下並標錯。</p>
-        </fieldset>
+        </Section>
       )}
+      <div className="field">
+        <span className="label">方式</span>
+        <div className="segmented" role="group" aria-label="方式">
+          {(Object.keys(OP_LABELS) as Op[]).map((op) => (
+            <button key={op} type="button" className={body.op === op ? 'on' : 'secondary'} onClick={() => s.update(id, { op })}>
+              {op === 'add' ? '加上' : op === 'cut' ? '挖掉' : '只留交集'}
+            </button>
+          ))}
+        </div>
+        <small className="help">挖掉、交集只影響時間軸上排在它前面的物件。</small>
+      </div>
       {body.op === 'add' && (
-        <fieldset className="param-group print-object">
-          <legend>列印物件</legend>
+        <div className="field field-color">
+          <label htmlFor="body-color">顏色</label>
+          <input id="body-color" type="color" value={body.color} onChange={(e) => s.update(id, { color: e.target.value }, 'color')} />
+        </div>
+      )}
+
+      <Section id="place" title="位置（mm）、角度、縮放">
+        <ParamPanel
+          idPrefix="place-"
+          schema={PLACE_SCHEMA}
+          values={placeValues(body)}
+          formulas={fx('place')}
+          onChange={(k, v) => s.update(id, manual('place', k, withPlaceValue(body, k, Number(v))), `place:${k}`)}
+        />
+      </Section>
+      {body.op === 'add' && (
+        <Section id="object" className="print-object" title="列印物件（3MF 裡的哪一件）">
           <label className="printer">
             <span>屬於</span>
             <select aria-label="列印物件" value={body.object ?? ''} onChange={(e) => s.setObject(id, e.target.value === '__new' ? 'new' : e.target.value || null)}>
@@ -1015,16 +1169,16 @@ function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars:
             </label>
           )}
           <p className="help">同一件的部件在 3MF 裡是一個物件：切片軟體裡一起移動、各自指定線材。不同件可以分開排盤，成型範圍也分開算。</p>
-        </fieldset>
+        </Section>
       )}
       {shape.kind !== 'mesh' && shape.kind !== 'template' && shape.kind !== 'image' && (
-        <fieldset className="param-group">
-          <legend>抽殼與邊緣</legend>
+        <Section id="finish" title="抽殼與邊緣">
           <ParamPanel idPrefix="finish-" schema={FINISH_SCHEMA} values={finishValues(body)} formulas={fx('finish')} onChange={(k, v) => s.update(id, manual('finish', k, withFinishValue(body, k, v)), `finish:${k}`)} />
-        </fieldset>
+        </Section>
       )}
-      <ParamPanel idPrefix="copy-" schema={COPY_SCHEMA} values={copyValues(body)} formulas={fx('copy')} onChange={(k, v) => s.update(id, manual('copy', k, withCopyValue(body, k, v)), `copy:${k}`)} />
-
+      <Section id="copy" title="鏡像與陣列">
+        <ParamPanel idPrefix="copy-" schema={COPY_SCHEMA} values={copyValues(body)} formulas={fx('copy')} onChange={(k, v) => s.update(id, manual('copy', k, withCopyValue(body, k, v)), `copy:${k}`)} />
+      </Section>
       <div className="sidebar-actions">
         <button
           type="button"
@@ -1171,16 +1325,27 @@ function AlignPanel({ anchor, others, local }: { anchor: Body; others: Body[]; l
         <span className="spacer" />
         {sameGroup ? (
           <button type="button" className="secondary" onClick={() => s.setGroup(all.map((b) => b.id), null)}>
-            解散群組
+            解散編輯群組
           </button>
         ) : (
-          <button type="button" className="secondary" title="拖曳其中一個，整組一起移動" onClick={() => s.setGroup(all.map((b) => b.id), newId())}>
-            群組
+          <button type="button" className="secondary" title="拖曳其中一個，整組一起移動（和 3MF 的「列印物件」無關）" onClick={() => s.setGroup(all.map((b) => b.id), newId())}>
+            編輯群組
           </button>
         )}
       </div>
       <p className="help">對齊以基準物件的外框為準；Ctrl+點時間軸可增減選取。每次操作可以復原一步。</p>
     </section>
+  );
+}
+
+/** A collapsible inspector section; open by default, its state remembered per section (not part of the model). */
+function Section({ id, title, className, children }: { id: string; title: string; className?: string; children: React.ReactNode }) {
+  const [open, setOpen] = useUiPref<boolean>(`inspector:${id}`, true);
+  return (
+    <details className={`param-group section${className ? ` ${className}` : ''}`} open={open} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary>{title}</summary>
+      {children}
+    </details>
   );
 }
 

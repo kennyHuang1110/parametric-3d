@@ -10,6 +10,8 @@ export default defineTemplate({
   name: '槓片杯墊',
   description: '槓片造型杯墊：外圈與中心凸起，上下兩段弧形文字另一色，太長的字自動縮小。',
   fonts: ['noto-sans-tc-bold'],
+  quick: ['topText', 'bottomText', 'diameter', 'fontSize', 'plateColor', 'textColor'],
+  colorPair: ['plateColor', 'textColor'],
   params: {
     topText: p.text({ label: '上方文字', default: 'STRONGER', maxLength: 30, group: '文字' }),
     bottomText: p.text({ label: '下方文字', default: 'EVERY DAY', maxLength: 30, group: '文字' }),

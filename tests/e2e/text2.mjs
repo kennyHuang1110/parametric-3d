@@ -81,7 +81,7 @@ if (fs.existsSync(SYSTEM_FONT)) {
   const after = await A.size();
   ok('text re-laid out with the new font', after && Math.abs(after[0] - before[0]) > 0.3, `${JSON.stringify(before)} → ${JSON.stringify(after)}`);
   ok('no notes with the imported font', (await A.notes()) === '', await A.notes());
-  await A.clickText('.studio-top-actions button', '存成專案檔');
+  await A.clickText('.studio-top-actions button', '下載專案檔（.p3d.json）');
   await sleep(2000);
   const projFile = path.join(A.dl, fs.readdirSync(A.dl).find((f) => f.endsWith('.p3d.json')));
   const saved = JSON.parse(fs.readFileSync(projFile, 'utf8'));

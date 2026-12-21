@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
 import { getTemplate } from '@/templates';
 import { defaultValues, normalizeValues, type ParamValue, type Values } from '@/lib/template';
 import { analyzeBuild, createBuilder } from '@/lib/geometry-client';
@@ -13,6 +12,13 @@ import { downloadBlob, toBinaryStl } from '@/lib/export/stl';
 import { to3mf } from '@/lib/export/threemf';
 import { captureCanvas, fetchPresets, uploadThumbnail, type PresetInfo } from '@/lib/presets-client';
 import { loadPrinter, PRINTERS, savePrinterId } from '@/lib/printers';
+import { estimate } from '@/lib/estimate';
+import { exportGate, gateTitle } from '@/lib/studio/export-gate';
+import { checkWarnings, printStatus, shortPrinterName } from '@/lib/print-status';
+import { useMedia } from '@/lib/ui-prefs';
+import TopBar from './TopBar';
+import ActionBar from './ActionBar';
+import PaneTabs, { usePaneScroll, type PaneId } from './PaneTabs';
 import ParamPanel from './ParamPanel';
 import PresetBar from './PresetBar';
 import PrintPanel from './PrintPanel';
@@ -81,6 +87,16 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   const [showMarks, setShowMarks] = useState(true);
   const [capturing, setCapturing] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
+  // A build is running or queued: the parts on screen are from older values.
+  const [busyFlag, setBusy] = useState(true);
+  // The values the result on screen was built from; an edit marks it stale during render.
+  const requested = useRef<Values | null>(null);
+  const [doneFor, setDoneFor] = useState<Values | null>(null);
+  const busy = busyFlag || doneFor !== values;
+  const [tab, setTab] = useState<PaneId>('props');
+  const [expand, setExpand] = useState<'' | 'stage' | 'panel'>('');
+  const narrow = useMedia('(max-width: 767px)');
+  const panes = usePaneScroll(tab);
 
   // Start from ?preset= if given, otherwise the last-used values in this browser.
   useEffect(() => {
@@ -147,7 +163,9 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
 
   const build = useMemo(
     () =>
-      createBuilder((r) => {
+      createBuilder((r, more) => {
+        setBusy(more);
+        if (!more) setDoneFor(requested.current);
         if (r.ok) {
           setParts(r.parts);
           setStats(r.stats);
@@ -168,6 +186,8 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
 
   useEffect(() => {
     if (!loaded) return;
+    setBusy(true);
+    requested.current = values;
     build(templateId, values);
     store.set(valuesKey, values);
   }, [build, loaded, templateId, values, valuesKey]);
@@ -223,89 +243,130 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
     downloadBlob(to3mf(parts), `${baseName}.3mf`);
   };
 
-  return (
-    <div className="editor">
-      <header className="topbar">
-        <Link href="/" className="back">
-          ← 模板庫
-        </Link>
-        <h1>{template.name}</h1>
-        <label className="printer">
-          <span>印表機</span>
-          <select
-            value={printerId}
-            onChange={(e) => {
-              setPrinterId(e.target.value);
-              savePrinterId(e.target.value);
-            }}
-          >
-            {PRINTERS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      </header>
+  // One rule for every export button, and one status line for the action bar.
+  const gate = exportGate({ busy, error, partial: false, partCount: parts.length, steps: [], formulaErrors: [], overBed: overBed ? printer.name : null, name: () => '' });
+  const analysed = !!analysis && analysis.buildId === buildId;
+  const status = printStatus({
+    partCount: parts.length,
+    busy,
+    blocked: gate.blocked,
+    analysed,
+    warnings: [...gate.warnings, ...(analysed ? checkWarnings(analysis, print, parts.length) : [])],
+  });
+  const grams = parts.length ? parts.reduce((n, p) => n + estimate(p.volume, p.area, print).grams, 0) : null;
+  // The baseline for 還原: the preset in use, otherwise the template's defaults.
+  const baseline = activePreset ? normalizeValues(template.params, activePreset.values) : defaultValues(template.params);
 
-      <aside className="sidebar">
-        <PresetBar
-          templateId={templateId}
-          values={values}
-          current={presetName}
-          presets={presets}
-          onPresetsChange={setPresets}
-          onCurrentChange={setPresetName}
-          onLoad={(p) => {
-            setValues(normalizeValues(template.params, p.values));
-            setPresetName(p.name);
-          }}
+  return (
+    <div className="ws editor" data-tab={tab} data-expand={expand || undefined}>
+      <TopBar
+        title={template.name}
+        printer={shortPrinterName(printer.name)}
+        menu={
+          <>
+            <label className="printer">
+              <span>印表機</span>
+              <select
+                value={printerId}
+                onChange={(e) => {
+                  setPrinterId(e.target.value);
+                  savePrinterId(e.target.value);
+                }}
+              >
+                {PRINTERS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="menu-sep" role="separator" />
+            <button type="button" role="menuitem" onClick={() => setValues(defaultValues(template.params))}>
+              恢復預設值
+            </button>
+            <button type="button" role="menuitem" onClick={() => setBatchOpen(true)}>
+              批次匯出…
+            </button>
+            <button type="button" role="menuitem" onClick={() => void saveThumbnail(false)} disabled={!parts.length}>
+              設為模板縮圖
+            </button>
+            <button type="button" role="menuitem" onClick={() => exportStl()} disabled={gate.blocked.length > 0}>
+              匯出 STL（單色）
+            </button>
+          </>
+        }
+      />
+
+      <div className="side">
+        <PaneTabs
+          tabs={[
+            { id: 'props', label: '參數' },
+            { id: 'check', label: '檢查', badge: status.level === 'warn' ? String(status.items.length) : undefined },
+          ]}
+          active={tab}
+          onChange={setTab}
+          extra={
+            narrow ? (
+              <button type="button" className="link pane-extra stage-size" onClick={() => setExpand(expand === 'stage' ? '' : 'stage')}>
+                {expand === 'stage' ? '縮小預覽' : '放大預覽'}
+              </button>
+            ) : undefined
+          }
         />
-        <ParamPanel schema={template.params} values={values} onChange={onChange} />
-        <PrintPanel
-          parts={parts}
-          analysis={analysis?.buildId === buildId ? analysis : null}
-          settings={print}
-          onSettingsChange={onPrintChange}
-          overBed={overBed}
-          printerName={printer.name}
-          showMarks={showMarks}
-          onShowMarksChange={setShowMarks}
-          onFocus={(it) => setFocus({ center: it.center, min: it.min, max: it.max, key: Date.now() })}
-        />
-        {parts.length > 0 && (
-          <section className="parts" aria-label="零件">
-            <h2>零件</h2>
-            <ul>
-              {parts.map((p, i) => (
-                <li key={`${p.name}-${i}`}>
-                  <span className="swatch" style={{ background: p.color }} aria-hidden="true" />
-                  <span className="part-name">{p.name}</span>
-                  <button type="button" className="link" onClick={() => exportStl(p)} disabled={!!error}>
-                    STL
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        <div className="sidebar-actions">
-          <button type="button" className="secondary" onClick={() => setValues(defaultValues(template.params))}>
-            恢復預設值
-          </button>
-          <button type="button" className="secondary" onClick={() => void saveThumbnail(false)} disabled={!parts.length}>
-            設為模板縮圖
-          </button>
-          <button type="button" className="secondary" onClick={() => setBatchOpen(true)}>
-            批次匯出…
-          </button>
-          {thumbStatus && (
-            <p className={`presets-msg ${thumbStatus.includes('失敗') ? 'error' : 'ok'}`} role="status">
-              {thumbStatus}
-            </p>
+        <aside className="pane pane-props" aria-label="參數" {...panes.register('props')}>
+          <PresetBar
+            templateId={templateId}
+            values={values}
+            current={presetName}
+            presets={presets}
+            onPresetsChange={setPresets}
+            onCurrentChange={setPresetName}
+            onLoad={(p) => {
+              setValues(normalizeValues(template.params, p.values));
+              setPresetName(p.name);
+            }}
+          />
+          <ParamPanel
+            schema={template.params}
+            values={values}
+            onChange={onChange}
+            onChangeMany={(patch) => setValues((v) => ({ ...v, ...patch }))}
+            quick={template.quick}
+            colorPair={template.colorPair}
+            baseline={baseline}
+          />
+        </aside>
+        <aside className="pane pane-check" aria-label="檢查" {...panes.register('check')}>
+          <PrintPanel
+            parts={parts}
+            analysis={analysed ? analysis : null}
+            settings={print}
+            onSettingsChange={onPrintChange}
+            overBed={overBed}
+            printerName={printer.name}
+            showMarks={showMarks}
+            onShowMarksChange={setShowMarks}
+            onFocus={(it) => setFocus({ center: it.center, min: it.min, max: it.max, key: Date.now() })}
+          />
+          {parts.length > 0 && (
+            <section className="parts" aria-label="零件">
+              <h2>零件</h2>
+              <ul>
+                {parts.map((p, i) => (
+                  <li key={`${p.name}-${i}`}>
+                    <span className="swatch" style={{ background: p.color }} aria-hidden="true" />
+                    <span className="part-name">{p.name}</span>
+                    <button type="button" className="link" onClick={() => exportStl(p)} disabled={gate.blocked.length > 0}>
+                      STL
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
-        </div>
-      </aside>
+          {!parts.length && <p className="pane-empty">模型生成後會在這裡列出檢查結果。</p>}
+        </aside>
+      </div>
 
       <main className="stage" ref={stageRef}>
         <Viewer
@@ -315,69 +376,50 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           fitKey={fitKey}
           overBed={overBed}
           // Overlay triangle indices only line up with the build they came from.
-          marks={showMarks && !capturing && analysis?.buildId === buildId ? analysis.parts : null}
+          marks={showMarks && !capturing && analysed ? analysis.parts : null}
           focus={capturing ? null : focus}
         />
-
-        {error && (
-          <div className="banner banner-error" role="alert">
-            {error}（預覽顯示的是上一個有效結果）
-          </div>
-        )}
-        {!error && !overBed && notes.length > 0 && (
-          <div className="banner banner-info" role="status">
-            {notes.join('；')}
-          </div>
-        )}
-        {!error && overBed && (
-          <div className="banner banner-warn" role="status">
-            {sizes.size > 1 ? `${oversized.join('、')} ` : ''}超出 {printer.name} 的成型範圍
-          </div>
-        )}
-
-        <div className="hud">
-          {stats ? (
-            <dl>
-              <div>
-                <dt>尺寸</dt>
-                <dd>
-                  {stats.size.map((s) => s.toFixed(1)).join(' × ')} mm
-                </dd>
-              </div>
-              <div>
-                <dt>體積</dt>
-                <dd>{(stats.volume / 1000).toFixed(1)} cm³</dd>
-              </div>
-              <div>
-                <dt>三角面</dt>
-                <dd>{stats.triangles.toLocaleString()}</dd>
-              </div>
-              <div>
-                <dt>生成</dt>
-                <dd>{stats.ms.toFixed(0)} ms</dd>
-              </div>
-            </dl>
-          ) : (
-            <span>生成中…</span>
+        <div className="stage-top">
+          {error && (
+            <div className="banner banner-error" role="alert">
+              {error}（預覽顯示的是上一個有效結果）
+            </div>
           )}
-          <div className="hud-actions">
-            <button type="button" className="secondary" onClick={() => setFitKey((k) => k + 1)}>
-              重設視角
-            </button>
-            <button type="button" className="secondary" onClick={() => exportStl()} disabled={!parts.length || !!error}>
-              匯出 STL
-            </button>
-            <button
-              type="button"
-              onClick={export3mf}
-              disabled={!parts.length || !!error}
-              title="每個零件保留顏色，可在切片軟體分別指定線材"
-            >
-              匯出 3MF
-            </button>
-          </div>
+          {!error && !overBed && notes.length > 0 && (
+            <div className="banner banner-info" role="status">
+              {notes.join('；')}
+            </div>
+          )}
+          {!error && overBed && (
+            <div className="banner banner-warn" role="status">
+              {sizes.size > 1 ? `${oversized.join('、')} ` : ''}超出 {printer.name} 的成型範圍
+            </div>
+          )}
+          {thumbStatus && (
+            <div className={`banner ${thumbStatus.includes('失敗') ? 'banner-error' : 'banner-info'}`} role="status">
+              {thumbStatus}
+            </div>
+          )}
         </div>
+        <button type="button" className="secondary stage-corner" onClick={() => setFitKey((k) => k + 1)}>
+          重設視角
+        </button>
       </main>
+
+      <ActionBar
+        status={status}
+        onStatus={() => setTab('check')}
+        onCheck={() => setTab('check')}
+        stats={stats}
+        grams={grams}
+        objects={sizes.size}
+        parts={parts.length}
+        blockedTitle={gateTitle(gate)}
+        blockedWhy={gate.blocked[0] ?? null}
+        exportDisabled={gate.blocked.length > 0}
+        onStl={() => exportStl()}
+        on3mf={export3mf}
+      />
 
       {batchOpen && (
         <BatchDialog

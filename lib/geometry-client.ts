@@ -55,7 +55,8 @@ async function call<T>(fn: (a: Comlink.Remote<GeometryApi>) => Promise<T>): Prom
  * Latest-wins build queue: while a build runs, newer requests replace each
  * other, so dragging a slider never piles up stale work in the worker.
  */
-export function createBuilder(onResult: (r: BuildResult) => void) {
+/** `more`: a newer request is already queued, so this result is not for the latest values. */
+export function createBuilder(onResult: (r: BuildResult, more: boolean) => void) {
   let running = false;
   let pending: { id: string; values: Values } | null = null;
 
@@ -68,9 +69,9 @@ export function createBuilder(onResult: (r: BuildResult) => void) {
       const r = await call<BuildResult>((a) => a.build(job.id, job.values));
       // Builds run one at a time, so results always arrive in order; show each
       // one so the preview keeps moving while a slider is dragged.
-      onResult(r);
+      onResult(r, pending !== null);
     } catch (e) {
-      onResult({ ok: false, error: e instanceof Error ? e.message : String(e) });
+      onResult({ ok: false, error: e instanceof Error ? e.message : String(e) }, pending !== null);
     } finally {
       running = false;
       void pump();
