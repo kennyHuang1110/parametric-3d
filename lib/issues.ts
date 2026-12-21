@@ -241,3 +241,35 @@ export function overlapIssues(M: ManifoldToplevel, parts: MeshLike[]): Issue[] {
     }
   return out.sort((p, q) => (q.size ?? 0) - (p.size ?? 0)).slice(0, MAX_PER_KIND);
 }
+
+/** The order problems are listed and walked in: what most needs fixing first. Bridges are notes, not listed. */
+const ORDER: IssueKind[] = ['overlap', 'ring', 'thin', 'narrow', 'overhang'];
+export function orderIssues(issues: Issue[]): Issue[] {
+  return ORDER.flatMap((k) => issues.filter((i) => i.kind === k));
+}
+
+export const areaText = (mm2: number) => (mm2 >= 100 ? `${(mm2 / 100).toFixed(1)} cm²` : `${mm2.toFixed(0)} mm²`);
+
+/** One line for a problem; `names` are the part names by index. */
+export function issueText(it: Issue, names: string[]): string {
+  const z = `Z ${it.center[2].toFixed(1)}`;
+  switch (it.kind) {
+    case 'ring':
+      return `孔邊只剩 ${it.size?.toFixed(2)} mm（${z}）`;
+    case 'thin':
+      return `壁厚 ${it.size?.toFixed(2)} mm・${areaText(it.area)}`;
+    case 'narrow':
+      return `線條約 ${it.size?.toFixed(2)} mm 寬（${z}）`;
+    case 'overhang':
+      return `懸空 ${areaText(it.area)}（${z}）`;
+    case 'bridge':
+      return `架橋 ${areaText(it.area)}（${z}）`;
+    case 'overlap':
+      return `和「${names[it.other ?? 0] ?? '?'}」重疊 ${(it.size ?? 0).toFixed(1)} mm³`;
+  }
+}
+
+/** Step through a list of `n` problems, wrapping round. */
+export function stepIssue(at: number, by: 1 | -1, n: number): number {
+  return n <= 0 ? 0 : (((at + by) % n) + n) % n;
+}

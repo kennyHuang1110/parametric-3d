@@ -51,6 +51,9 @@ interface Props {
   view?: ViewRequest | null;
   /** The standard view the camera is in now (null when in between). */
   onView?: (v: ViewName | null) => void;
+  /** Remember the camera while true; put it back when camRestore changes. */
+  camHold?: boolean;
+  camRestore?: number;
 }
 
 
@@ -97,7 +100,7 @@ export default function StudioViewer(props: Props) {
   );
 }
 
-function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo, picking, onPickFace, section, measuring, measurePts, onMeasurePt, focus, bands, bandLayers, view, onView }: Props & { gizmo: React.RefObject<number> }) {
+function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo, picking, onPickFace, section, measuring, measurePts, onMeasurePt, focus, bands, bandLayers, view, onView, camHold, camRestore }: Props & { gizmo: React.RefObject<number> }) {
   // Double-click a body: bring it into view from the current direction. The selection gets an outline with its lengths.
   const [focusBox, setFocusBox] = useState<FocusBox | null>(null);
   const bodyBox = (id: string) => boxOf(parts.some((p) => p.bodyId === id) ? parts.filter((p) => p.bodyId === id) : tools.filter((t) => t.bodyId === id));
@@ -245,7 +248,7 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
         <Bed bed={bed} overBed={overBed} />
       </group>
       <OrbitControls makeDefault enableDamping dampingFactor={0.12} />
-      <CameraRig f="zup" box={boxOf(parts)} home={[0.55, -0.75, 0.6]} fitKey={fitKey} request={view} focus={focusBox} onView={onView} />
+      <CameraRig f="zup" box={boxOf(parts)} home={[0.55, -0.75, 0.6]} fitKey={fitKey} request={view} focus={focusBox} onView={onView} hold={camHold} restoreKey={camRestore} />
     </>
   );
 }

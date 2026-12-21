@@ -31,6 +31,9 @@ interface ViewerProps {
   view?: ViewRequest | null;
   /** The standard view the camera is in now (null when in between). */
   onView?: (v: ViewName | null) => void;
+  /** Remember the camera while true; put it back when camRestore changes. */
+  camHold?: boolean;
+  camRestore?: number;
   /** Outline the whole model with its lengths. */
   showDims?: boolean;
   /** A part was clicked (not dragged): its index in `parts`. */
@@ -40,7 +43,7 @@ interface ViewerProps {
 /** Model space is Z-up (like slicers); three.js is Y-up. Rotate the model group. */
 export const Z_UP: [number, number, number] = [-Math.PI / 2, 0, 0];
 
-export default function Viewer({ parts, bed, fitKey, overBed, marks, focus, view, onView, showDims, onPartClick }: ViewerProps) {
+export default function Viewer({ parts, bed, fitKey, overBed, marks, focus, view, onView, showDims, onPartClick, camHold, camRestore }: ViewerProps) {
   const box = useMemo(() => boxOf(parts), [parts]);
   // Double-click a part: bring it into view from the current direction.
   const [focusBox, setFocusBox] = useState<FocusBox | null>(null);
@@ -82,7 +85,7 @@ export default function Viewer({ parts, bed, fitKey, overBed, marks, focus, view
 
       <Bed bed={bed} overBed={overBed} />
       <OrbitControls makeDefault enableDamping dampingFactor={0.12} />
-      <CameraRig f="yup" box={box} home={[0.75, 0.6, 1]} fitKey={fitKey} request={view} focus={focusBox} onView={onView} />
+      <CameraRig f="yup" box={box} home={[0.75, 0.6, 1]} fitKey={fitKey} request={view} focus={focusBox} onView={onView} hold={camHold} restoreKey={camRestore} />
     </Canvas>
   );
 }

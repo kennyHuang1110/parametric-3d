@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import type { AnalysisResult, MeshPart } from '@/lib/geometry-types';
+import { AMS_SLOTS, byFilament } from '@/lib/filament';
 import { estimate, MATERIALS, normalizePrint, type PrintSettings } from '@/lib/estimate';
+import { colorLabel } from '@/lib/swatches';
 import { MARK_COLORS } from '@/lib/marks';
-import type { Issue } from '@/lib/issues';
+import { areaText as area, issueText, orderIssues, type Issue } from '@/lib/issues';
 
 interface PrintPanelProps {
   parts: MeshPart[];
@@ -17,7 +19,11 @@ interface PrintPanelProps {
   showMarks: boolean;
   onShowMarksChange: (v: boolean) => void;
   /** Go to a problem in the preview (and select its part, where that means something). */
-  onFocus?: (issue: Issue) => void;
+  onFocus?: (issue: Issue, index: number) => void;
+  /** The problem being looked at in the step-by-step check (index in the listed order), if any. */
+  walk?: number | null;
+  /** What is actually printed in each colour, when that differs from `parts` (colour by height: the bands). */
+  estimateParts?: { name: string; color: string; volume: number; area: number }[] | null;
 }
 
 export default function PrintPanel({
@@ -30,6 +36,8 @@ export default function PrintPanel({
   showMarks,
   onShowMarksChange,
   onFocus,
+  walk = null,
+  estimateParts,
 }: PrintPanelProps) {
   if (!parts.length) return null;
   const set = (patch: Partial<PrintSettings>) => onSettingsChange(normalizePrint({ ...settings, ...patch }));
@@ -56,7 +64,9 @@ export default function PrintPanel({
   const rings = issues.filter((i) => i.kind === 'ring');
   const overlaps = issues.filter((i) => i.kind === 'overlap');
   // The list: what most needs fixing first.
-  const listed = [...overlaps, ...rings, ...issues.filter((i) => i.kind === 'thin'), ...narrow, ...issues.filter((i) => i.kind === 'overhang')];
+  const listed = orderIssues(issues);
+  const names = parts.map((p) => p.name);
+  const filaments = byFilament(estimateParts ?? parts, (v, a) => estimate(v, a, settings));
 
   return (
     <section className="print" aria-label="列印檢查與估算">
@@ -101,13 +111,18 @@ export default function PrintPanel({
           <li className="check pending">檢查懸空與壁厚中…</li>
         )}
       </ul>
+      {listed.length > 0 && onFocus && (
+        <button type="button" className="secondary walk-start" onClick={() => onFocus(listed[walk ?? 0], walk ?? 0)} aria-pressed={walk !== null}>
+          {walk !== null ? `逐項檢查中（第 ${walk + 1}／${listed.length} 項）` : `逐項檢查（${listed.length} 項）`}
+        </button>
+      )}
       {listed.length > 0 && (
         <ol className="issue-list" aria-label="問題位置">
           {listed.map((it, k) => (
             <li key={k}>
-              <button type="button" className="link" disabled={!onFocus} onClick={() => onFocus?.(it)} data-kind={it.kind}>
+              <button type="button" className="link" disabled={!onFocus} onClick={() => onFocus?.(it, k)} data-kind={it.kind} aria-current={walk === k ? 'true' : undefined}>
                 <span className="issue-part">{parts[it.part]?.name ?? '?'}</span>
-                {issueText(it, parts)}
+                {issueText(it, names)}
               </button>
             </li>
           ))}
@@ -124,8 +139,32 @@ export default function PrintPanel({
       <p className="estimate-total">
         約 <strong>{grams.toFixed(1)} g</strong> {material.name}・{meters.toFixed(2)} m（1.75 mm 線材）
       </p>
-      {parts.length > 1 && (
-        <ul className="estimate-parts">
+      {filaments.length > 1 && (
+        <>
+          <h3 className="estimate-h">各色用量（{filaments.length} 色）</h3>
+          <ul className="estimate-colors" aria-label="各色用量">
+            {filaments.map((f) => (
+              <li key={f.color} data-color={f.color}>
+                <span className="swatch" style={{ background: f.color }} aria-hidden="true" />
+                <span className="part-name" title={f.parts.join('、')}>
+                  {colorLabel(f.color)}
+                  <small>{f.parts.length > 2 ? `${f.parts.slice(0, 2).join('、')} 等 ${f.parts.length} 個` : f.parts.join('、')}</small>
+                </span>
+                <span>
+                  {f.grams.toFixed(1)} g・{f.meters.toFixed(2)} m
+                </span>
+              </li>
+            ))}
+          </ul>
+          {filaments.length > AMS_SLOTS && (
+            <p className="help estimate-warn" role="note">
+              用了 {filaments.length} 個顏色，一組 AMS 只有 {AMS_SLOTS} 槽：要第二組 AMS、手動換料，或把相近的顏色合併。
+            </p>
+          )}
+        </>
+      )}
+      {parts.length > 1 && !estimateParts && (
+        <ul className="estimate-parts" aria-label="各部件用量">
           {perPart.map(({ part, grams }, i) => (
             <li key={`${part.name}-${i}`}>
               <span className="swatch" style={{ background: part.color }} aria-hidden="true" />
@@ -160,28 +199,6 @@ export default function PrintPanel({
       </details>
     </section>
   );
-}
-
-function issueText(it: Issue, parts: MeshPart[]) {
-  const z = `Z ${it.center[2].toFixed(1)}`;
-  switch (it.kind) {
-    case 'ring':
-      return `孔邊只剩 ${it.size?.toFixed(2)} mm（${z}）`;
-    case 'thin':
-      return `壁厚 ${it.size?.toFixed(2)} mm・${area(it.area)}`;
-    case 'narrow':
-      return `線條約 ${it.size?.toFixed(2)} mm 寬（${z}）`;
-    case 'overhang':
-      return `懸空 ${area(it.area)}（${z}）`;
-    case 'bridge':
-      return `架橋 ${area(it.area)}（${z}）`;
-    case 'overlap':
-      return `和「${parts[it.other ?? 0]?.name ?? "?"}」重疊 ${(it.size ?? 0).toFixed(1)} mm³`;
-  }
-}
-
-function area(mm2: number) {
-  return mm2 >= 100 ? `${(mm2 / 100).toFixed(1)} cm²` : `${mm2.toFixed(0)} mm²`;
 }
 
 function Check({ ok, note, color, children }: { ok: boolean; note?: boolean; color?: string; children: React.ReactNode }) {

@@ -45,6 +45,8 @@ import { putFont } from '@/lib/mesh-store';
 import { getDesign, saveDesign } from '@/lib/studio/designs';
 import { canvasThumb } from '@/lib/presets-client';
 import ColorField from '../ColorField';
+import CheckWalk from '../CheckWalk';
+import { issueText, orderIssues, stepIssue } from '@/lib/issues';
 import { recordRecent } from '@/lib/library-prefs';
 import { estimate } from '@/lib/estimate';
 import { checkWarnings, printStatus, shortPrinterName } from '@/lib/print-status';
@@ -274,7 +276,14 @@ export default function Studio() {
 
   // A problem picked from the print checks (cleared by the next build).
   const [focus, setFocus] = useState<Focus | null>(null);
-  useEffect(() => setFocus(null), [buildId]);
+  // Step-by-step check: the problem being looked at. The selection and camera from before come back on 返回編輯.
+  const [walk, setWalk] = useState<number | null>(null);
+  const [camRestore, setCamRestore] = useState(0);
+  const walkSel = useRef<string | null>(null);
+  useEffect(() => {
+    setFocus(null);
+    setWalk(null);
+  }, [buildId]);
 
   // Keyboard: W/E/R gizmo, Delete, Ctrl+Z/Y, Ctrl+D, Esc, F.
   useEffect(() => {
@@ -351,6 +360,18 @@ export default function Studio() {
   );
   const plan = project.colors;
   const bands = useMemo(() => (plan?.mode === 'height' && plan.changes.length ? colorBands(plan) : null), [plan]);
+  // Colour by height: what each filament prints is the bands, not the bodies.
+  const [bandEstimate, setBandEstimate] = useState<{ name: string; color: string; volume: number; area: number }[] | null>(null);
+  useEffect(() => {
+    if (!bands || !plan || !parts.length) return setBandEstimate(null);
+    let stale = false;
+    bandParts(parts, plan)
+      .then((out) => !stale && setBandEstimate(out.map((p) => ({ name: p.name, color: p.color, volume: p.volume, area: p.area }))))
+      .catch(() => !stale && setBandEstimate(null));
+    return () => {
+      stale = true;
+    };
+  }, [bands, plan, parts]);
   const bandLayers = useMemo(() => (bands && plan ? bands.map((b) => (Number.isFinite(b.z0) ? layerFrom(plan, b.z0) : 1)) : []), [bands, plan]);
   const export3mf = async () => {
     try {
@@ -440,6 +461,30 @@ export default function Studio() {
 
   // The action bar's status line and summary (same rules as the export buttons).
   const analysed = !!analysis && analysis.buildId === buildId;
+  const listed = useMemo(() => (analysed && analysis ? orderIssues(analysis.issues) : []), [analysed, analysis]);
+  const pick = (id: string | null) => {
+    const st = useStudio.getState();
+    if (st.selected === id) return;
+    // Stay on the check list: the preview moves, the tab does not.
+    keepTab.current = true;
+    st.select(id);
+  };
+  const goIssue = (i: number) => {
+    const it = listed[i];
+    if (!it) return;
+    if (walk === null) walkSel.current = useStudio.getState().selected;
+    setWalk(i);
+    setFocus({ center: it.center, min: it.min, max: it.max, key: Date.now() });
+    const id = parts[it.part]?.bodyId;
+    if (id) pick(id);
+  };
+  const endWalk = (restore: boolean) => {
+    setWalk(null);
+    setFocus(null);
+    if (!restore) return setTab('props');
+    setCamRestore((n) => n + 1);
+    pick(walkSel.current);
+  };
   const status = printStatus({
     partCount: parts.length,
     busy,
@@ -726,13 +771,9 @@ export default function Studio() {
             printerName={printer.name}
             showMarks={showMarks}
             onShowMarksChange={setShowMarks}
-            onFocus={(it) => {
-              setFocus({ center: it.center, min: it.min, max: it.max, key: Date.now() });
-              const id = parts[it.part]?.bodyId;
-              // Stay on the check list: the preview moves, the body is selected for later.
-              keepTab.current = true;
-              if (id) s.select(id);
-            }}
+            onFocus={(_, i) => goIssue(i)}
+            walk={walk}
+            estimateParts={bandEstimate}
           />
           {!parts.length && <p className="pane-empty">模型生成後會在這裡列出檢查結果與多色設定。</p>}
         </aside>
@@ -768,7 +809,9 @@ export default function Studio() {
             bed={printer.bed}
             overBed={overBed}
             fitKey={fitKey}
-            marks={showMarks && analysed && analysis ? analysis.parts : null}
+            marks={(showMarks || walk !== null) && analysed && analysis ? analysis.parts : null}
+            camHold={walk !== null}
+            camRestore={camRestore}
             picking={picking}
             onPickFace={sketchOnFace}
             onPickCancel={() => setPicking(false)}
@@ -801,6 +844,19 @@ export default function Studio() {
         )}
 
         <div className="stage-top">
+          {walk !== null && listed[walk] && (
+            <CheckWalk
+              at={walk}
+              total={listed.length}
+              part={parts[listed[walk].part]?.name ?? '?'}
+              text={issueText(listed[walk], parts.map((p) => p.name))}
+              kind={listed[walk].kind}
+              onPrev={() => goIssue(stepIssue(walk, -1, listed.length))}
+              onNext={() => goIssue(stepIssue(walk, 1, listed.length))}
+              onBack={() => endWalk(true)}
+              onEdit={editMode === 'full' ? () => endWalk(false) : undefined}
+            />
+          )}
           <div className="gizmo-bar" role="toolbar" aria-label="操作模式">
             {(
               [

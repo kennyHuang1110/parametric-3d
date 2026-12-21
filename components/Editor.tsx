@@ -3,6 +3,8 @@
 import { recordRecent } from '@/lib/library-prefs';
 import { colorKeys, sameColor, schemeOf } from '@/lib/swatches';
 import ColorCompare from './ColorCompare';
+import CheckWalk from './CheckWalk';
+import { issueText, orderIssues, stepIssue } from '@/lib/issues';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { getTemplate } from '@/templates';
@@ -225,7 +227,18 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   }, [buildId, overhangDeg, minWall, minRing]);
   // A problem picked from the print checks (cleared by the next build).
   const [focus, setFocus] = useState<Focus | null>(null);
-  useEffect(() => setFocus(null), [buildId]);
+  // Step-by-step check: the problem being looked at; the camera from before is put back on the way out.
+  const [walk, setWalk] = useState<number | null>(null);
+  const [camRestore, setCamRestore] = useState(0);
+  useEffect(() => {
+    setFocus(null);
+    setWalk(null);
+  }, [buildId]);
+  const endWalk = () => {
+    setWalk(null);
+    setFocus(null);
+    setCamRestore((n) => n + 1);
+  };
 
   const onPrintChange = (s: PrintSettings) => {
     setPrint(s);
@@ -301,6 +314,13 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   // One rule for every export button, and one status line for the action bar.
   const gate = exportGate({ busy, error, partial: false, partCount: parts.length, steps: [], formulaErrors: [], overBed: overBed ? printer.name : null, name: () => '' });
   const analysed = !!analysis && analysis.buildId === buildId;
+  const listed = useMemo(() => (analysed ? orderIssues(analysis.issues) : []), [analysed, analysis]);
+  const goIssue = (i: number) => {
+    const it = listed[i];
+    if (!it) return;
+    setWalk(i);
+    setFocus({ center: it.center, min: it.min, max: it.max, key: Date.now() });
+  };
   const status = printStatus({
     partCount: parts.length,
     busy,
@@ -412,7 +432,8 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
             printerName={printer.name}
             showMarks={showMarks}
             onShowMarksChange={setShowMarks}
-            onFocus={(it) => setFocus({ center: it.center, min: it.min, max: it.max, key: Date.now() })}
+            onFocus={(_, i) => goIssue(i)}
+            walk={walk}
           />
           {parts.length > 0 && (
             <section className="parts" aria-label="零件">
@@ -442,7 +463,9 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           fitKey={fitKey}
           overBed={overBed}
           // Overlay triangle indices only line up with the build they came from.
-          marks={showMarks && !capturing && analysed ? analysis.parts : null}
+          marks={(showMarks || walk !== null) && !capturing && analysed ? analysis.parts : null}
+          camHold={walk !== null}
+          camRestore={camRestore}
           focus={capturing ? null : focus}
           view={viewReq}
           onView={setActiveView}
@@ -450,6 +473,18 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           onPartClick={onPartClick}
         />
         <div className="stage-top">
+          {walk !== null && listed[walk] && (
+            <CheckWalk
+              at={walk}
+              total={listed.length}
+              part={parts[listed[walk].part]?.name ?? '?'}
+              text={issueText(listed[walk], parts.map((p) => p.name))}
+              kind={listed[walk].kind}
+              onPrev={() => goIssue(stepIssue(walk, -1, listed.length))}
+              onNext={() => goIssue(stepIssue(walk, 1, listed.length))}
+              onBack={endWalk}
+            />
+          )}
           {partMsg && (
             <div className="banner banner-info part-msg" role="status">
               {partMsg}

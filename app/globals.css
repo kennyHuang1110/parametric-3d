@@ -684,3 +684,24 @@ details.studio-add[open] > summary { margin-bottom: 8px; }
 .compare-chips { display: flex; gap: 3px; justify-content: center; padding: 4px 0; }
 .compare-chips i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #0008; }
 .compare-x { position: absolute; top: 2px; right: 2px; min-width: 24px; min-height: 24px; border-radius: 50%; background: rgba(20, 22, 26, 0.8); color: var(--text); text-decoration: none; line-height: 1; }
+
+/* ---------- Step-by-step print check, filament per colour (UI-07) ---------- */
+.walk-start { width: 100%; margin: 2px 0 6px; min-height: 36px; }
+.walk-start[aria-pressed='true'] { border-color: var(--accent); background: rgba(79, 140, 255, 0.16); }
+.issue-list button[aria-current='true'] { background: rgba(79, 140, 255, 0.2); outline: 1px solid var(--accent); }
+.check-walk { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; background: rgba(31, 34, 40, 0.94); border: 1px solid var(--accent); color: var(--text); pointer-events: auto; }
+.walk-at { font-weight: 700; flex: none; font-variant-numeric: tabular-nums; }
+.walk-text { flex: 1 1 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.walk-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.walk-actions button { min-height: 36px; padding: 4px 10px; }
+.estimate-h { margin: 10px 0 4px; font-size: 13px; }
+.estimate-colors { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 4px; }
+.estimate-colors li { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.estimate-colors .swatch { width: 16px; height: 16px; border-radius: 50%; }
+.estimate-colors .part-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.estimate-colors .part-name small { margin-left: 6px; color: var(--muted); }
+.estimate-warn { color: var(--warn); }
+@media (max-width: 767px) {
+  .walk-text { flex-basis: 100%; order: 3; }
+  .walk-actions button { min-height: 44px; }
+}

@@ -54,6 +54,8 @@ export function CameraRig({
   request,
   focus,
   onView,
+  hold,
+  restoreKey,
 }: {
   f: Frame;
   box: ModelBox;
@@ -64,6 +66,10 @@ export function CameraRig({
   request?: ViewRequest | null;
   focus?: FocusBox | null;
   onView?: (v: ViewName | null) => void;
+  /** While true the camera as it was just before is remembered (a walk through the print problems moves it). */
+  hold?: boolean;
+  /** Change to put the remembered camera back. */
+  restoreKey?: number;
 }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const gl = useThree((s) => s.gl);
@@ -111,15 +117,46 @@ export function CameraRig({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.key]);
 
+  // The camera to go back to: tracked every frame until `hold`, then kept.
+  const saved = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
+  const holding = useRef(false);
+  holding.current = !!hold;
+  useEffect(() => {
+    const sv = saved.current;
+    if (!restoreKey || !sv) return;
+    if (controls) {
+      // Drop any orbit / pan momentum left from the walk first, or it would nudge the restored view.
+      const c = controls as typeof controls & { enableDamping?: boolean };
+      const damping = c.enableDamping;
+      c.enableDamping = false;
+      c.update();
+      camera.position.copy(sv.pos);
+      c.target.copy(sv.target);
+      c.update();
+      c.enableDamping = damping;
+    } else {
+      camera.position.copy(sv.pos);
+      camera.lookAt(sv.target);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restoreKey]);
+
   // Which view are we in? Checked every frame, reported only on change.
   const last = useRef<string>('');
   useFrame(() => {
+    if (!holding.current && controls) {
+      if (!saved.current) saved.current = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
+      saved.current.pos.copy(camera.position);
+      saved.current.target.copy(controls.target);
+    }
     // The orbit centre, in model coordinates, for tests and debugging.
     if (controls) {
       const t = controls.target;
       const m = f === 'zup' ? [t.x, t.y, t.z] : [t.x, -t.z, t.y];
       const s = m.map((x) => x.toFixed(1)).join(',');
       if (gl.domElement.dataset.target !== s) gl.domElement.dataset.target = s;
+      const c = camera.position.toArray().map((x) => x.toFixed(1)).join(',');
+      if (gl.domElement.dataset.cam !== c) gl.domElement.dataset.cam = c;
     }
     const v = nearestView(currentDir(), f);
     const key = v ?? '';
