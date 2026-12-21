@@ -17,6 +17,8 @@ import { exportGate, gateTitle } from '@/lib/studio/export-gate';
 import { checkWarnings, printStatus, shortPrinterName } from '@/lib/print-status';
 import { useMedia } from '@/lib/ui-prefs';
 import TopBar from './TopBar';
+import { ViewCube, type ViewRequest } from './ViewTools';
+import type { ViewName } from '@/lib/views';
 import ActionBar from './ActionBar';
 import PaneTabs, { usePaneScroll, type PaneId } from './PaneTabs';
 import ParamPanel from './ParamPanel';
@@ -97,6 +99,10 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   const [expand, setExpand] = useState<'' | 'stage' | 'panel'>('');
   const narrow = useMedia('(max-width: 767px)');
   const panes = usePaneScroll(tab);
+  // Camera only: standard views, the view the camera is in, and the model's dimensions.
+  const [viewReq, setViewReq] = useState<ViewRequest | null>(null);
+  const [activeView, setActiveView] = useState<ViewName | null>(null);
+  const [showDims, setShowDims] = useState(false);
 
   // Start from ?preset= if given, otherwise the last-used values in this browser.
   useEffect(() => {
@@ -378,6 +384,9 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           // Overlay triangle indices only line up with the build they came from.
           marks={showMarks && !capturing && analysed ? analysis.parts : null}
           focus={capturing ? null : focus}
+          view={viewReq}
+          onView={setActiveView}
+          showDims={showDims && !capturing}
         />
         <div className="stage-top">
           {error && (
@@ -401,9 +410,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
             </div>
           )}
         </div>
-        <button type="button" className="secondary stage-corner" onClick={() => setFitKey((k) => k + 1)}>
-          重設視角
-        </button>
+        <ViewCube active={activeView} onView={(v) => setViewReq({ kind: v, key: Date.now() })} onHome={() => setFitKey((k) => k + 1)} dims={showDims} onDims={setShowDims} />
       </main>
 
       <ActionBar

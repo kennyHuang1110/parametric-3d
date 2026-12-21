@@ -1,13 +1,15 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
-import { Canvas, useThree } from '@react-three/fiber';
+import { useEffect, useMemo, useState } from 'react';
+import { Canvas } from '@react-three/fiber';
 import { Grid, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MeshPart } from '@/lib/geometry-types';
 import { MARK_COLORS, type PartMarks } from '@/lib/marks';
 import FocusMarker, { type Focus } from './FocusMarker';
+import { boxOf, CameraRig, DimBox, type FocusBox, type ViewRequest } from './ViewTools';
+import type { ViewName } from '@/lib/views';
 
 /** Model (Z-up) to world (Y-up): the model group's rotation. */
 const zUpToWorld = (v: THREE.Vector3) => new THREE.Vector3(v.x, v.z, -v.y);
@@ -25,12 +27,21 @@ interface ViewerProps {
   marks?: PartMarks[] | null;
   /** A print problem to go to and outline. */
   focus?: Focus | null;
+  /** A standard view or 'fit' asked for by the view cube. */
+  view?: ViewRequest | null;
+  /** The standard view the camera is in now (null when in between). */
+  onView?: (v: ViewName | null) => void;
+  /** Outline the whole model with its lengths. */
+  showDims?: boolean;
 }
 
 /** Model space is Z-up (like slicers); three.js is Y-up. Rotate the model group. */
 export const Z_UP: [number, number, number] = [-Math.PI / 2, 0, 0];
 
-export default function Viewer({ parts, bed, size, fitKey, overBed, marks, focus }: ViewerProps) {
+export default function Viewer({ parts, bed, fitKey, overBed, marks, focus, view, onView, showDims }: ViewerProps) {
+  const box = useMemo(() => boxOf(parts), [parts]);
+  // Double-click a part: bring it into view from the current direction.
+  const [focusBox, setFocusBox] = useState<FocusBox | null>(null);
   return (
     <Canvas
       camera={{ position: [180, 160, 220], fov: 40, near: 1, far: 5000 }}
@@ -45,8 +56,16 @@ export default function Viewer({ parts, bed, size, fitKey, overBed, marks, focus
 
       <group rotation={Z_UP}>
         {parts.map((p, i) => (
-          <PartMesh key={`${p.name}-${i}`} part={p} />
+          <PartMesh
+            key={`${p.name}-${i}`}
+            part={p}
+            onDoubleClick={() => {
+              const b = boxOf([p]);
+              if (b) setFocusBox({ ...b, key: Date.now() });
+            }}
+          />
         ))}
+        {showDims && box && <DimBox box={box} />}
         {marks?.length === parts.length &&
           parts.map((p, i) => (
             <group key={`marks-${p.name}-${i}`}>
@@ -60,12 +79,12 @@ export default function Viewer({ parts, bed, size, fitKey, overBed, marks, focus
 
       <Bed bed={bed} overBed={overBed} />
       <OrbitControls makeDefault enableDamping dampingFactor={0.12} />
-      <CameraFit size={size} fitKey={fitKey} />
+      <CameraRig f="yup" box={box} home={[0.75, 0.6, 1]} fitKey={fitKey} request={view} focus={focusBox} onView={onView} />
     </Canvas>
   );
 }
 
-function PartMesh({ part }: { part: MeshPart }) {
+function PartMesh({ part, onDoubleClick }: { part: MeshPart; onDoubleClick?: () => void }) {
   const geometry = useMemo(() => {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(part.positions, 3));
@@ -80,7 +99,7 @@ function PartMesh({ part }: { part: MeshPart }) {
   useEffect(() => () => geometry.dispose(), [geometry]);
 
   return (
-    <mesh geometry={geometry}>
+    <mesh geometry={geometry} onDoubleClick={(e) => { e.stopPropagation(); onDoubleClick?.(); }}>
       <meshStandardMaterial color={part.color} roughness={0.55} metalness={0.05} />
     </mesh>
   );
@@ -146,29 +165,4 @@ export function Bed({ bed, overBed }: { bed: [number, number, number]; overBed: 
       </lineSegments>
     </group>
   );
-}
-
-function CameraFit({ size, fitKey }: { size: ViewerProps['size']; fitKey: number }) {
-  const camera = useThree((s) => s.camera);
-  const controls = useThree((s) => s.controls) as { target: THREE.Vector3; update(): void } | null;
-
-  useEffect(() => {
-    if (!size) return;
-    const [sx, sy, sz] = size;
-    const radius = Math.hypot(sx, sy, sz) / 2;
-    // Distance at which a sphere of this radius fits the 40° field of view, plus margin.
-    const dist = Math.max((radius / Math.sin((20 * Math.PI) / 180)) * 1.25, 80);
-    const target = new THREE.Vector3(0, sz / 2, 0);
-    const dir = new THREE.Vector3(0.75, 0.6, 1).normalize();
-    camera.position.copy(target).addScaledVector(dir, dist);
-    camera.lookAt(target);
-    if (controls) {
-      controls.target.copy(target);
-      controls.update();
-    }
-    // Only re-frame when asked (fitKey), not on every parameter change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitKey, controls]);
-
-  return null;
 }

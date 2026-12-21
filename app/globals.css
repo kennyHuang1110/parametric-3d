@@ -588,3 +588,21 @@ details.studio-add[open] > summary { margin-bottom: 8px; }
 @media (max-width: 767px) {
   .stage-top .gizmo-bar { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); padding-right: 36px; }
 }
+
+/* View cube (camera only) and dimension labels. */
+.view-cube { position: absolute; right: 10px; bottom: 10px; z-index: 6; display: flex; align-items: flex-end; gap: 6px; padding: 6px; background: rgba(31, 34, 40, 0.88); border: 1px solid var(--line); border-radius: 10px; }
+.view-cube svg { display: block; }
+.view-cube .cube-face { cursor: pointer; outline: none; }
+.view-cube .cube-face polygon { fill: #2a2f39; stroke: #5b6475; stroke-width: 1; }
+.view-cube .cube-face:hover polygon, .view-cube .cube-face:focus-visible polygon { fill: #343b48; }
+.view-cube .cube-face.on polygon { fill: rgba(79, 140, 255, 0.45); stroke: var(--accent); }
+.view-cube .cube-face text { fill: var(--text); font-size: 10px; pointer-events: none; user-select: none; }
+.view-cube-buttons { display: flex; flex-direction: column; gap: 4px; }
+.view-cube-buttons button { padding: 3px 8px; font-size: 12px; min-height: 26px; }
+.view-cube-buttons button.on { border-color: var(--accent); background: rgba(79, 140, 255, 0.16); }
+.dim-label { pointer-events: none; }
+.dim-label span { display: inline-block; white-space: nowrap; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: rgba(20, 22, 26, 0.85); color: #ffd43b; border: 1px solid rgba(255, 212, 59, 0.5); font-variant-numeric: tabular-nums; }
+@media (max-width: 767px) {
+  .view-cube { right: 6px; bottom: 6px; padding: 4px; }
+  .view-cube-buttons button { min-height: 32px; }
+}

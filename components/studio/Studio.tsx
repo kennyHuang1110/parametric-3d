@@ -48,6 +48,8 @@ import { checkWarnings, printStatus, shortPrinterName } from '@/lib/print-status
 import { useMedia, useUiPref } from '@/lib/ui-prefs';
 import TopBar from '../TopBar';
 import MoreMenu from '../MoreMenu';
+import { ViewCube, type ViewRequest } from '../ViewTools';
+import type { ViewName } from '@/lib/views';
 import ActionBar from '../ActionBar';
 import PaneTabs, { usePaneScroll, type PaneId } from '../PaneTabs';
 import { fastenerSummary } from '@/lib/hardware';
@@ -134,6 +136,9 @@ export default function Studio() {
   const [designBase, setDesignBase] = useState<Project | null>(null);
   const narrow = useMedia('(max-width: 767px)');
   const panes = usePaneScroll(tab);
+  // Camera only: standard views and the view the camera is in.
+  const [viewReq, setViewReq] = useState<ViewRequest | null>(null);
+  const [activeView, setActiveView] = useState<ViewName | null>(null);
   /** Set before selecting from the check list, so the tab stays on the checks. */
   const keepTab = useRef(false);
   // /studio?design=<id>: open one of "my designs" (a copy; the saved one stays as it was).
@@ -299,6 +304,8 @@ export default function Studio() {
       else if (k === 'e') st.setMode('rotate');
       else if (k === 'r') st.setMode('scale');
       else if (k === 'f') setFitKey((n) => n + 1);
+      // Standard views on the number keys (numpad style): 7 top, 1 front, 3 right, 0 iso.
+      else if (k === '7' || k === '1' || k === '3' || k === '0') setViewReq({ kind: ({ '7': 'top', '1': 'front', '3': 'right', '0': 'iso' } as const)[k], key: Date.now() });
       else if (k === 'escape') st.select(null);
       else if ((k === 'delete' || k === 'backspace') && st.selected) st.remove(st.selected);
     };
@@ -761,6 +768,8 @@ export default function Studio() {
             focus={focus}
             bands={bands}
             bandLayers={bandLayers}
+            view={viewReq}
+            onView={setActiveView}
           />
         </div>
 
@@ -923,6 +932,7 @@ export default function Studio() {
           )}
         </div>
 
+        {!sketchBody && <ViewCube active={activeView} onView={(v) => setViewReq({ kind: v, key: Date.now() })} onHome={() => setFitKey((n) => n + 1)} />}
         {!quick && (
           <button type="button" className="pane-toggle left" onClick={() => setLeftOpen(!leftOpen)} aria-label={leftOpen ? '收起物件欄' : '展開物件欄'} title={leftOpen ? '收起物件欄' : '展開物件欄'}>
             {leftOpen ? '‹' : '›'}

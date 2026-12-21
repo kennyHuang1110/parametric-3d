@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Html, OrbitControls, TransformControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -12,6 +12,8 @@ import type { GizmoMode } from '@/lib/studio/store';
 import { measureText, type Section } from '@/lib/studio/section';
 import { Bed } from '../Viewer';
 import FocusMarker, { type Focus } from '../FocusMarker';
+import { boxOf, CameraRig, DimBox, type FocusBox, type ViewRequest } from '../ViewTools';
+import type { ViewName } from '@/lib/views';
 import type { Band } from '@/lib/studio/colors';
 
 interface Props {
@@ -45,6 +47,10 @@ interface Props {
   bands?: Band[] | null;
   /** Layer number where each band starts (same order), for the change lines' labels. */
   bandLayers?: number[];
+  /** A standard view or 'fit' asked for by the view cube. */
+  view?: ViewRequest | null;
+  /** The standard view the camera is in now (null when in between). */
+  onView?: (v: ViewName | null) => void;
 }
 
 
@@ -91,7 +97,16 @@ export default function StudioViewer(props: Props) {
   );
 }
 
-function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo, picking, onPickFace, section, measuring, measurePts, onMeasurePt, focus, bands, bandLayers }: Props & { gizmo: React.RefObject<number> }) {
+function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo, picking, onPickFace, section, measuring, measurePts, onMeasurePt, focus, bands, bandLayers, view, onView }: Props & { gizmo: React.RefObject<number> }) {
+  // Double-click a body: bring it into view from the current direction. The selection gets an outline with its lengths.
+  const [focusBox, setFocusBox] = useState<FocusBox | null>(null);
+  const bodyBox = (id: string) => boxOf(parts.some((p) => p.bodyId === id) ? parts.filter((p) => p.bodyId === id) : tools.filter((t) => t.bodyId === id));
+  const focusOn = (id: string) => (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    const b = bodyBox(id);
+    if (b) setFocusBox({ ...b, key: Date.now() });
+  };
+  const selBox = useMemo(() => (selected ? bodyBox(selected) : null), [selected, parts, tools]); // eslint-disable-line react-hooks/exhaustive-deps
   const body = bodies.find((b) => b.id === selected) ?? null;
   const plane = useMemo(() => sectionPlane(section), [section]);
   const clip = useMemo(() => (plane ? [plane] : []), [plane]);
@@ -182,7 +197,7 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
       <directionalLight position={[-300, 200, 150]} intensity={0.5} />
 
       {parts.map((p, i) => (
-        <PartMesh key={`${p.bodyId}-${i}`} part={p} selected={p.bodyId === selected} onClick={click(p.bodyId)} clip={clip} bands={bands ?? null} />
+        <PartMesh key={`${p.bodyId}-${i}`} part={p} selected={p.bodyId === selected} onClick={click(p.bodyId)} onDoubleClick={focusOn(p.bodyId)} clip={clip} bands={bands ?? null} />
       ))}
       {marks?.length === parts.length &&
         parts.map((p, i) => (
@@ -193,8 +208,9 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
           </group>
         ))}
       {tools.map((t, i) => (
-        <Ghost key={`${t.bodyId}-${i}`} mesh={t} selected={t.bodyId === selected} onClick={ghostClick(t.bodyId)} clip={clip} />
+        <Ghost key={`${t.bodyId}-${i}`} mesh={t} selected={t.bodyId === selected} onClick={ghostClick(t.bodyId)} onDoubleClick={focusOn(t.bodyId)} clip={clip} />
       ))}
+      {selBox && !measuring && !picking && <DimBox box={selBox} />}
 
       {plane && <SectionFrame parts={parts} section={section} />}
       {measurePts.length > 0 && <Measure pts={measurePts} />}
@@ -229,7 +245,7 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
         <Bed bed={bed} overBed={overBed} />
       </group>
       <OrbitControls makeDefault enableDamping dampingFactor={0.12} />
-      <Fit parts={parts} fitKey={fitKey} />
+      <CameraRig f="zup" box={boxOf(parts)} home={[0.55, -0.75, 0.6]} fitKey={fitKey} request={view} focus={focusBox} onView={onView} />
     </>
   );
 }
@@ -251,7 +267,7 @@ function useGeometry(m: { positions: Float32Array; indices: Uint32Array }, creas
   return geometry;
 }
 
-function PartMesh({ part, selected, onClick, clip, bands }: { part: ScenePart; selected: boolean; onClick: (e: ThreeEvent<MouseEvent>) => void; clip: THREE.Plane[]; bands: Band[] | null }) {
+function PartMesh({ part, selected, onClick, onDoubleClick, clip, bands }: { part: ScenePart; selected: boolean; onClick: (e: ThreeEvent<MouseEvent>) => void; onDoubleClick?: (e: ThreeEvent<MouseEvent>) => void; clip: THREE.Plane[]; bands: Band[] | null }) {
   const geometry = useGeometry(part);
   // Colour by height: the part drawn once per band, clipped to it.
   const layers = useMemo(
@@ -270,7 +286,7 @@ function PartMesh({ part, selected, onClick, clip, bands }: { part: ScenePart; s
   return (
     <>
       {layers.map((l, i) => (
-        <mesh key={i} geometry={geometry} onClick={onClick} userData={{ kind: 'part' }}>
+        <mesh key={i} geometry={geometry} onClick={onClick} onDoubleClick={onDoubleClick} userData={{ kind: 'part' }}>
           <meshStandardMaterial color={l.color} roughness={0.55} metalness={0.05} emissive={selected ? '#3d5a8a' : '#000000'} clippingPlanes={l.planes} />
         </mesh>
       ))}
@@ -386,10 +402,10 @@ function Measure({ pts }: { pts: Vec3[] }) {
 
 
 /** Cut / intersect bodies: see-through, red for cut and blue for intersect. */
-function Ghost({ mesh, selected, onClick, clip }: { mesh: SceneMesh; selected: boolean; onClick: (e: ThreeEvent<MouseEvent>) => void; clip: THREE.Plane[] }) {
+function Ghost({ mesh, selected, onClick, onDoubleClick, clip }: { mesh: SceneMesh; selected: boolean; onClick: (e: ThreeEvent<MouseEvent>) => void; onDoubleClick?: (e: ThreeEvent<MouseEvent>) => void; clip: THREE.Plane[] }) {
   const geometry = useGeometry(mesh, false);
   return (
-    <mesh geometry={geometry} onClick={onClick} renderOrder={2}>
+    <mesh geometry={geometry} onClick={onClick} onDoubleClick={onDoubleClick} renderOrder={2}>
       <meshBasicMaterial
         color={mesh.op === 'cut' ? '#ff6b6b' : '#6ea8fe'}
         transparent
@@ -440,31 +456,3 @@ function Marks({ part, tris, color, clip }: { part: ScenePart; tris: Uint32Array
   );
 }
 
-function Fit({ parts, fitKey }: { parts: ScenePart[]; fitKey: number }) {
-  const camera = useThree((s) => s.camera);
-  const controls = useThree((s) => s.controls) as { target: THREE.Vector3; update(): void } | null;
-  const latest = useRef(parts);
-  latest.current = parts;
-  useEffect(() => {
-    const box = new THREE.Box3();
-    for (const p of latest.current) {
-      for (let i = 0; i < p.positions.length; i += 3) box.expandByPoint(new THREE.Vector3(p.positions[i], p.positions[i + 1], p.positions[i + 2]));
-    }
-    if (box.isEmpty()) box.set(new THREE.Vector3(-40, -40, 0), new THREE.Vector3(40, 40, 40));
-    const target = box.getCenter(new THREE.Vector3());
-    const radius = box.getSize(new THREE.Vector3()).length() / 2;
-    // Fit the narrower of the two fields of view (the view is narrow while sketching).
-    const aspect = (camera as THREE.PerspectiveCamera).aspect || 1;
-    const half = Math.min(20 * DEG, Math.atan(Math.tan(20 * DEG) * aspect));
-    const dist = Math.max((radius / Math.sin(half)) * 1.25, 80);
-    camera.position.copy(target).addScaledVector(new THREE.Vector3(0.55, -0.75, 0.6).normalize(), dist);
-    camera.lookAt(target);
-    if (controls) {
-      controls.target.copy(target);
-      controls.update();
-    }
-    // Only when asked.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitKey, controls]);
-  return null;
-}
