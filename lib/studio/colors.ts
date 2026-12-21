@@ -78,10 +78,23 @@ export function colorBands(plan: ColorPlan): Band[] {
 export function splitBands(M: ManifoldToplevel, solids: Manifold[], plan: ColorPlan): { band: Band; index: number; solid: Manifold }[] {
   const all = solids.length > 1 ? M.Manifold.union(solids) : solids[0];
   const out: { band: Band; index: number; solid: Manifold }[] = [];
+  if (all.isEmpty()) return out;
+  // Each band is the model minus what lies below it minus what lies above it (subtracting slabs), not
+  // trimmed by planes or intersected with a slab: both of those keep a face lying exactly on the cut
+  // (a plate top at the change height) as a zero-thickness sheet glued to the band above. Subtracting
+  // treats the coplanar face as belonging to the removed side, so no sheet is left.
+  const bb = all.boundingBox();
+  const pad = 1;
+  const lo = bb.min[2] - pad, hi = bb.max[2] + pad;
+  const slab = (z0: number, z1: number) =>
+    M.Manifold.cube([bb.max[0] - bb.min[0] + 2 * pad, bb.max[1] - bb.min[1] + 2 * pad, z1 - z0], false).translate([bb.min[0] - pad, bb.min[1] - pad, z0]);
   colorBands(plan).forEach((band, index) => {
+    const z0 = Number.isFinite(band.z0) ? Math.max(lo, band.z0) : lo;
+    const z1 = Number.isFinite(band.z1) ? Math.min(hi, band.z1) : hi;
+    if (!(z1 > z0)) return;
     let m = all;
-    if (Number.isFinite(band.z0)) m = m.trimByPlane([0, 0, 1], band.z0);
-    if (Number.isFinite(band.z1)) m = m.trimByPlane([0, 0, -1], -band.z1);
+    if (z0 > lo) m = m.subtract(slab(lo - pad, z0));
+    if (z1 < hi) m = m.subtract(slab(z1, hi + pad));
     if (!m.isEmpty()) out.push({ band, index, solid: m });
   });
   return out;

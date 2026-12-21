@@ -47,6 +47,7 @@ import { estimate } from '@/lib/estimate';
 import { checkWarnings, printStatus, shortPrinterName } from '@/lib/print-status';
 import { useMedia, useUiPref } from '@/lib/ui-prefs';
 import TopBar from '../TopBar';
+import MoreMenu from '../MoreMenu';
 import ActionBar from '../ActionBar';
 import PaneTabs, { usePaneScroll, type PaneId } from '../PaneTabs';
 import { fastenerSummary } from '@/lib/hardware';
@@ -634,15 +635,17 @@ export default function Studio() {
                       >
                         到此
                       </button>
-                      <button type="button" className="link" title={b.hidden ? '顯示' : '隱藏（暫時不套用）'} onClick={() => s.update(b.id, { hidden: !b.hidden })}>
-                        {b.hidden ? '顯示' : '隱藏'}
-                      </button>
-                      <button type="button" className="link" title="往前" aria-label={`「${b.name}」往前`} disabled={i === 0} onClick={() => s.reorder(b.id, -1)}>
-                        ↑
-                      </button>
-                      <button type="button" className="link" title="往後" aria-label={`「${b.name}」往後`} disabled={i === project.bodies.length - 1} onClick={() => s.reorder(b.id, 1)}>
-                        ↓
-                      </button>
+                      <MoreMenu label="⋯" ariaLabel={`「${b.name}」的更多操作`} title="隱藏、往前、往後" className="row-menu">
+                        <button type="button" role="menuitem" onClick={() => s.update(b.id, { hidden: !b.hidden })}>
+                          {b.hidden ? '顯示' : '隱藏（暫時不套用）'}
+                        </button>
+                        <button type="button" role="menuitem" aria-label={`「${b.name}」往前`} disabled={i === 0} onClick={() => s.reorder(b.id, -1)}>
+                          往前
+                        </button>
+                        <button type="button" role="menuitem" aria-label={`「${b.name}」往後`} disabled={i === project.bodies.length - 1} onClick={() => s.reorder(b.id, 1)}>
+                          往後
+                        </button>
+                      </MoreMenu>
                       {bad.length > 0 && (
                         <ul className="step-notes">
                           {bad.map((n, k) => (

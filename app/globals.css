@@ -578,3 +578,13 @@ details.studio-add[open] > summary { margin-bottom: 8px; }
 /* While sketching, overlays stay over the 3D view (right part), never on the sketch editor. */
 .ws.sketching .stage-top { left: calc(62% + 8px); }
 .ws.sketching .pane-toggle { display: none; }
+
+/* Timeline row menu (hide / move), so names keep their room. */
+.studio-tree .row-menu .more-button { padding: 2px 8px; min-height: 28px; background: none; border: 0; color: var(--muted); font-size: 16px; line-height: 1; }
+.studio-tree .row-menu .more-button:hover, .studio-tree .row-menu .more-button[aria-expanded='true'] { color: var(--text); background: var(--panel-2); }
+.studio-tree .row-menu .more-items { min-width: 180px; }
+.studio-tree li { flex-wrap: wrap; }
+/* Phone: the tool bar scrolls sideways; fade the right edge so it shows there is more. */
+@media (max-width: 767px) {
+  .stage-top .gizmo-bar { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); padding-right: 36px; }
+}

@@ -140,6 +140,26 @@ const size = (page) => page.evaluate(() => document.querySelector('.hud-stats')?
   await page.close();
 }
 
+// ---------- Timeline row menu (feedback): hide / move live in ⋯, the name keeps its room ----------
+{
+  const page = await open('/studio');
+  await page.waitForSelector('.studio-add-grid button', { timeout: 60000 });
+  for (const l of ['方塊', '圓柱']) { await page.evaluate((l) => [...document.querySelectorAll('.studio-add-grid button')].find((b) => b.innerText.trim() === l).click(), l); await settle(page); }
+  const names = () => page.$$eval('.studio-tree .tree-name', (es) => es.map((e) => e.innerText));
+  await page.click('.studio-tree > ol > li:first-child .row-menu .more-button');
+  await sleep(200);
+  ok('row menu opens with hide and move', await page.$eval('.studio-tree > ol > li:first-child .row-menu .more-items', (m) => !m.hidden && m.innerText.includes('往後') && m.innerText.includes('隱藏')));
+  await page.evaluate(() => [...document.querySelectorAll('.studio-tree > ol > li:first-child .row-menu .more-items button')].find((b) => b.innerText.trim() === '往後').click());
+  await settle(page);
+  ok('往後 moves the body down', (await names()).join() === '圓柱 1,方塊 1', (await names()).join());
+  await page.evaluate(() => [...document.querySelectorAll('.studio-tree > ol > li:first-child .row-menu .more-items button')].find((b) => b.innerText.startsWith('隱藏')).click());
+  await settle(page);
+  ok('隱藏 hides it', await page.$eval('.studio-tree > ol > li:first-child', (l) => l.classList.contains('hidden-body')));
+  const cut = await page.$$eval('.studio-tree .tree-name', (es) => es.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.innerText));
+  ok('names are not truncated', cut.length === 0, cut.join());
+  await page.close();
+}
+
 // ---------- T09 menu keyboard ----------
 {
   const page = await open('/studio');

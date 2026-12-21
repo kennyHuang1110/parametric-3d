@@ -47,7 +47,7 @@ await page.evaluate(() => localStorage.removeItem('p3d:print'));
 await page.goto('http://localhost:3123/t/name-tag', { waitUntil: 'networkidle0' }); await sleep(4000);
 const tItems = await page.$$eval('.issue-list button', (bs) => bs.map((b) => b.innerText.replace(/\s+/g, ' ')));
 console.log('name-tag items:', tItems.slice(0, 5).join(' / '), `(${tItems.length})`);
-if (tItems.length) { await page.click('.issue-list button'); await sleep(800); }
+if (tItems.length) { await page.click('[data-pane-tab="check"]'); await sleep(300); await page.click('.issue-list button'); await sleep(800); }
 await page.screenshot({ path: path.join(out, 'issue-template.png') });
 ok('no console errors', logs.length === 0, logs.join('\n'));
 await browser.close();

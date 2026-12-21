@@ -76,7 +76,7 @@ await A.settle(1500);
 ok('A: builds without notes', (await A.notes()) === '', await A.notes());
 const issues = await A.page.$$eval('.issue-list button', (bs) => bs.map((b) => `${b.dataset.kind}|${b.innerText.replace(/\s+/g, ' ')}`));
 console.log('A issues:', issues.slice(0, 8).join(' / '));
-if (issues.length) { await A.page.click('.issue-list button'); await sleep(800); console.log('A focus selects:', await A.page.$eval('.studio-tree li.active .tree-name', (e) => e.innerText)); }
+if (issues.length) { await A.page.click('[data-pane-tab="check"]'); await sleep(300); await A.page.click('.issue-list button'); await sleep(800); console.log('A focus selects:', await A.page.$eval('.studio-tree li.active .tree-name', (e) => e.innerText)); }
 await A.page.screenshot({ path: path.join(out, 'keyring-A.png') });
 const a3 = await A.read3mf();
 console.log('A 3mf', JSON.stringify(a3));

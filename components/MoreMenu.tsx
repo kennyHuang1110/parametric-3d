@@ -11,12 +11,15 @@ import { useEffect, useId, useRef, useState } from 'react';
 export default function MoreMenu({
   label = '更多',
   title,
+  ariaLabel,
   className,
   itemsClassName,
   children,
 }: {
   label?: React.ReactNode;
   title?: string;
+  /** Accessible name of the button (when the label is an icon). */
+  ariaLabel?: string;
   className?: string;
   /** Class of the item container (kept for tests and styling). */
   itemsClassName?: string;
@@ -59,6 +62,7 @@ export default function MoreMenu({
         aria-expanded={open}
         aria-controls={id}
         title={title}
+        aria-label={ariaLabel}
         onClick={() => setOpen((v) => !v)}
       >
         {label}
