@@ -57,3 +57,23 @@ export async function captureCanvas(canvas: HTMLCanvasElement, size = 512): Prom
     out.toBlob((b) => (b ? resolve(b) : reject(new Error('無法建立縮圖'))), 'image/png'),
   );
 }
+
+/** Square-crop the canvas centre into a small JPEG data URL (for thumbnails kept in localStorage). */
+export function canvasThumb(canvas: HTMLCanvasElement, size = 240): string | undefined {
+  try {
+    const side = Math.min(canvas.width, canvas.height);
+    if (!side) return undefined;
+    const out = document.createElement('canvas');
+    out.width = size;
+    out.height = size;
+    const ctx = out.getContext('2d');
+    if (!ctx) return undefined;
+    ctx.fillStyle = '#1b1d22';
+    ctx.fillRect(0, 0, size, size);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(canvas, (canvas.width - side) / 2, (canvas.height - side) / 2, side, side, 0, 0, size, size);
+    return out.toDataURL('image/jpeg', 0.8);
+  } catch {
+    return undefined;
+  }
+}

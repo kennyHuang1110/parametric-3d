@@ -1,5 +1,6 @@
 'use client';
 
+import { recordRecent } from '@/lib/library-prefs';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { getTemplate } from '@/templates';
@@ -133,6 +134,11 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   useEffect(() => {
     if (loaded) store.set(presetKey, presetName);
   }, [loaded, presetKey, presetName]);
+
+  // "繼續上次" on the library page: /t/<id> restores the last values.
+  useEffect(() => {
+    if (loaded) recordRecent({ href: `/t/${templateId}`, title: template.name, kind: 'template' });
+  }, [loaded, templateId, template.name]);
 
   const saveThumbnail = useCallback(
     async (auto: boolean) => {

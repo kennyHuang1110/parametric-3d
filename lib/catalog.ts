@@ -1,0 +1,97 @@
+/**
+ * The template library's catalogue: a category, a one-line "what it's for"
+ * and search keywords per template, plus the search used on the library page.
+ * Kept apart from the templates so the library can be reorganised without
+ * touching any geometry. Pure: no DOM, no storage.
+ */
+
+export const CATEGORIES = [
+  { id: 'names', label: '名牌文字' },
+  { id: 'gifts', label: '禮物玩具' },
+  { id: 'storage', label: '收納居家' },
+  { id: 'images', label: '圖片模型' },
+] as const;
+
+export type CategoryId = (typeof CATEGORIES)[number]['id'];
+
+export interface CatalogEntry {
+  category: CategoryId;
+  /** One line: what people make with it. */
+  use: string;
+  /** Extra words people search for that are not in the name or description. */
+  keywords: string[];
+}
+
+export const CATALOG: Record<string, CatalogEntry> = {
+  'name-tag': { category: 'names', use: '書包吊牌、鑰匙圈、寵物名牌', keywords: ['鑰匙圈', '吊牌', '名字', '雙色', 'keychain', 'tag'] },
+  'plate-coaster': { category: 'names', use: '健身房風格的杯墊或紀念牌', keywords: ['杯墊', '槓片', '圓牌', '健身', 'coaster'] },
+  'desk-nameplate': { category: 'names', use: '辦公桌、會議桌上的姓名牌', keywords: ['名牌', '立牌', '職稱', '桌牌'] },
+  'figure-gift-box': { category: 'gifts', use: '把小人裝起來送人的禮盒', keywords: ['禮物', '盒子', '抽屜', 'gift'] },
+  'hide-figure': { category: 'gifts', use: '藏在家裡角落的小公仔', keywords: ['公仔', '小人', '擺飾', 'figure'] },
+  'maze-box': { category: 'gifts', use: '要走出迷宮才打得開的禮物盒', keywords: ['禮物', '機關', '謎題', '紅包', 'puzzle'] },
+  'cube-puzzle': { category: 'gifts', use: '送人的立體拼圖，附收納盒', keywords: ['拼圖', '益智', '玩具', 'puzzle'] },
+  'desk-calendar': { category: 'gifts', use: '桌上的萬年曆擺飾', keywords: ['日曆', '月曆', '桌曆', 'calendar'] },
+  'storage-box': { category: 'storage', use: '小東西的收納盒，可加蓋', keywords: ['盒子', '收納', '置物', 'box'] },
+  'gridfinity-bin': { category: 'storage', use: '抽屜整理用的模組化收納格', keywords: ['收納', '抽屜', '分格', 'gridfinity'] },
+  'gridfinity-baseplate': { category: 'storage', use: '放收納格的抽屜底板', keywords: ['抽屜', '底板', 'gridfinity'] },
+  'pen-holder': { category: 'storage', use: '桌上的筆筒', keywords: ['筆', '桌面', '文具'] },
+  'phone-stand': { category: 'storage', use: '看影片、視訊用的手機立架', keywords: ['手機', '支架', '平板', 'stand'] },
+  'wall-hook': { category: 'storage', use: '貼牆或鎖牆的掛勾', keywords: ['掛勾', '牆', '鑰匙', 'hook'] },
+  'cable-clip': { category: 'storage', use: '桌邊整理電線', keywords: ['電線', '理線', '充電線', 'cable'] },
+  lithophane: { category: 'images', use: '照片做成背光燈片', keywords: ['照片', '燈', '夜燈', 'lithophane'] },
+  'image-outline': { category: 'images', use: 'Logo、剪影做成鑰匙圈或餅乾模', keywords: ['鑰匙圈', 'logo', '剪影', '餅乾模', 'svg', 'png'] },
+  'mesh-prep': { category: 'images', use: '整理別處下載或 AI 生成的模型', keywords: ['stl', 'obj', 'glb', '修復', '匯入', '底座'] },
+};
+
+const FALLBACK: CatalogEntry = { category: 'storage', use: '', keywords: [] };
+
+export function catalogOf(id: string): CatalogEntry {
+  return CATALOG[id] ?? FALLBACK;
+}
+
+export function categoryLabel(id: CategoryId): string {
+  return CATEGORIES.find((c) => c.id === id)?.label ?? '';
+}
+
+/** Lower-case, full-width ASCII to half-width, spaces and slashes dropped. */
+export function fold(s: string): string {
+  return s
+    .replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .toLowerCase()
+    .replace(/[\s/／・·、,，]+/g, '');
+}
+
+/** What a library card can be searched by. */
+export interface Searchable {
+  name: string;
+  description?: string;
+  use?: string;
+  category?: string;
+  keywords?: string[];
+  fields?: string[];
+}
+
+/**
+ * Every word of the query (split on spaces) must appear somewhere; name hits
+ * rank above keyword hits, which rank above description and field hits.
+ * Returns the indexes of the matches in rank order (ties keep the input order).
+ */
+export function searchCards(items: Searchable[], query: string): number[] {
+  const words = query.split(/[\s　]+/).map(fold).filter(Boolean);
+  if (!words.length) return items.map((_, i) => i);
+  const scored: { i: number; score: number }[] = [];
+  items.forEach((it, i) => {
+    const name = fold(it.name);
+    const strong = fold([it.use ?? '', it.category ?? '', ...(it.keywords ?? [])].join(' '));
+    const weak = fold([it.description ?? '', ...(it.fields ?? [])].join(' '));
+    let score = 0;
+    for (const w of words) {
+      if (name.includes(w)) score += 3;
+      else if (strong.includes(w)) score += 2;
+      else if (weak.includes(w)) score += 1;
+      else return;
+    }
+    scored.push({ i, score });
+  });
+  return scored.sort((a, b) => b.score - a.score || a.i - b.i).map((s) => s.i);
+}

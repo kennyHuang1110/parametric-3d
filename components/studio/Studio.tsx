@@ -43,6 +43,8 @@ import { FONTS, FONT_EXTENSIONS, MAX_FONT_BYTES, parseFontValue } from '@/lib/fo
 import { alignMoves, distributeMoves, stackMoves, worldBox, type Axis, type Box3, type Edge } from '@/lib/studio/align';
 import { putFont } from '@/lib/mesh-store';
 import { getDesign, saveDesign } from '@/lib/studio/designs';
+import { canvasThumb } from '@/lib/presets-client';
+import { recordRecent } from '@/lib/library-prefs';
 import { estimate } from '@/lib/estimate';
 import { checkWarnings, printStatus, shortPrinterName } from '@/lib/print-status';
 import { useMedia, useUiPref } from '@/lib/ui-prefs';
@@ -125,6 +127,8 @@ export default function Studio() {
   const [batchOpen, setBatchOpen] = useState(false);
   const [savingDesign, setSavingDesign] = useState(false);
   const [designName, setDesignName] = useState('');
+  /** True for the frames in which the preview is captured: no selection highlight or gizmo in the picture. */
+  const [capturing, setCapturing] = useState(false);
   // Workspace: the side tab, open side columns, quick customising vs full editing.
   const [tab, setTab] = useState<PaneId>('props');
   const [expand, setExpand] = useState<'' | 'stage' | 'panel'>('');
@@ -192,6 +196,12 @@ export default function Studio() {
     requested.current = project;
     build(partial ? { ...project, bodies: project.bodies.slice(0, upToIx + 1) } : project, sketching);
   }, [project, build, sketching, partial, upToIx]);
+
+  // "繼續上次" on the library page: /studio reopens the autosaved project.
+  const hasBodies = project.bodies.length > 0;
+  useEffect(() => {
+    if (hasBodies) recordRecent({ href: '/studio', title: designName.trim() || '自由設計', kind: 'studio' });
+  }, [hasBodies, designName]);
   // The step previewed up to was deleted: show everything again.
   useEffect(() => {
     if (upTo && upToIx < 0) setUpTo(null);
@@ -734,7 +744,7 @@ export default function Studio() {
             tools={tools}
             local={local}
             bodies={project.bodies}
-            selected={selected}
+            selected={capturing ? null : selected}
             onSelect={s.select}
             onPlace={(id, place) => {
               const st = useStudio.getState();
@@ -911,9 +921,14 @@ export default function Studio() {
           {savingDesign && (
             <form
               className="banner banner-info save-design"
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                const r = saveDesign(designName, project);
+                setCapturing(true);
+                await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+                const canvas = document.querySelector<HTMLCanvasElement>('.studio-view canvas');
+                const thumb = canvas ? canvasThumb(canvas) : undefined;
+                setCapturing(false);
+                const r = saveDesign(designName, project, undefined, thumb);
                 if (!r.ok) return setError(r.error);
                 setSavingDesign(false);
                 setDesignBase(structuredClone(project));
