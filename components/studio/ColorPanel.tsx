@@ -1,11 +1,27 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type { ScenePart } from '@/lib/geometry-types';
+import type { Project } from '@/lib/studio/types';
+import { colorLabel, replaceColor, swapColors, usedColors } from '@/lib/swatches';
+import { SwatchRow } from '../ColorField';
 import { colorBands, DEFAULT_COLORS, layerFrom, snapZ, suggestHeights, type ColorPlan } from '@/lib/studio/colors';
 
 /** Colour by part or by height, with the layer table for the slicer. */
-export default function ColorPanel({ plan, parts, onChange }: { plan: ColorPlan | undefined; parts: ScenePart[]; onChange: (p: ColorPlan) => void }) {
+export default function ColorPanel({
+  plan,
+  parts,
+  onChange,
+  project,
+  onProject,
+}: {
+  plan: ColorPlan | undefined;
+  parts: ScenePart[];
+  onChange: (p: ColorPlan) => void;
+  /** With these, the panel lists the colours in use and can replace or swap them (one undo step each). */
+  project?: Project;
+  onProject?: (p: Project) => void;
+}) {
   const p = plan ?? DEFAULT_COLORS;
   const set = (patch: Partial<ColorPlan>) => onChange({ ...p, ...patch });
   const suggested = useMemo(() => (p.mode === 'height' ? suggestHeights(parts, p) : []), [parts, p]);
@@ -27,6 +43,7 @@ export default function ColorPanel({ plan, parts, onChange }: { plan: ColorPlan 
           依高度換色
         </button>
       </div>
+      {project && onProject && <UsedColors project={project} onProject={onProject} />}
       {p.mode === 'parts' ? (
         <p className="help">每個「加上」的物件（和圖片的另一色）是一個部件，用自己的顏色。匯出 3MF 後在切片軟體幫每個部件指定線材，AMS 會自動換料。</p>
       ) : (
@@ -97,5 +114,58 @@ export default function ColorPanel({ plan, parts, onChange }: { plan: ColorPlan 
         </>
       )}
     </section>
+  );
+}
+
+/** The colours in use: replace one everywhere, or swap the two most used. */
+function UsedColors({ project, onProject }: { project: Project; onProject: (p: Project) => void }) {
+  const used = useMemo(() => usedColors(project), [project]);
+  const [editing, setEditing] = useState<number | null>(null);
+  if (!used.length) return null;
+  return (
+    <div className="used-colors">
+      <div className="used-head">
+        <h3>目前用到的顏色</h3>
+        {used.length >= 2 && (
+          <button type="button" className="secondary" title={`${colorLabel(used[0].color)} 和 ${colorLabel(used[1].color)} 對調`} onClick={() => onProject(swapColors(project, used[0].color, used[1].color))}>
+            ⇄ 交換主副色
+          </button>
+        )}
+      </div>
+      <ul>
+        {used.map((u, i) => (
+          <li key={u.color} data-used={u.color}>
+            <div className="used-row">
+              <span className="swatch" style={{ background: u.color }} />
+              <span className="used-name">{colorLabel(u.color)}</span>
+              <code>{u.color.toUpperCase()}</code>
+              <span className="used-where" title={u.where.join('、')}>
+                {u.count > 1 ? `${u.count} 處` : u.where[0]}
+              </span>
+              <button type="button" className="link" aria-expanded={editing === i} aria-label={`替換 ${colorLabel(u.color)} ${u.color.toUpperCase()}`} onClick={() => setEditing(editing === i ? null : i)}>
+                替換
+              </button>
+            </div>
+            {editing === i && (
+              <div className="used-edit">
+                <SwatchRow
+                  value={u.color}
+                  label={`把 ${colorLabel(u.color)} 換成`}
+                  onPick={(c) => {
+                    onProject(replaceColor(project, u.color, c));
+                    setEditing(null);
+                  }}
+                />
+                <label className="used-custom">
+                  自訂色碼
+                  <input type="color" aria-label="自訂替換顏色" defaultValue={u.color} onBlur={(e) => { if (e.target.value !== u.color) { onProject(replaceColor(project, u.color, e.target.value)); setEditing(null); } }} />
+                </label>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      <small className="help">替換會改掉所有用到這個顏色的地方，按復原（Ctrl+Z）一次就回來。物件分組和換色高度不會動。</small>
+    </div>
   );
 }

@@ -44,6 +44,7 @@ import { alignMoves, distributeMoves, stackMoves, worldBox, type Axis, type Box3
 import { putFont } from '@/lib/mesh-store';
 import { getDesign, saveDesign } from '@/lib/studio/designs';
 import { canvasThumb } from '@/lib/presets-client';
+import ColorField from '../ColorField';
 import { recordRecent } from '@/lib/library-prefs';
 import { estimate } from '@/lib/estimate';
 import { checkWarnings, printStatus, shortPrinterName } from '@/lib/print-status';
@@ -712,7 +713,7 @@ export default function Studio() {
         </aside>
 
         <aside className="pane pane-check" aria-label="檢查" {...panes.register('check')}>
-          {parts.length > 0 && <ColorPanel plan={plan} parts={parts} onChange={(c) => s.commit({ ...useStudio.getState().project, colors: c }, 'colors')} />}
+          {parts.length > 0 && <ColorPanel plan={plan} parts={parts} onChange={(c) => s.commit({ ...useStudio.getState().project, colors: c }, 'colors')} project={project} onProject={(next) => s.commit(next)} />}
           <PrintPanel
             parts={parts}
             analysis={analysed ? analysis : null}
@@ -1161,10 +1162,7 @@ function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars:
         <small className="help">挖掉、交集只影響時間軸上排在它前面的物件。</small>
       </div>
       {body.op === 'add' && (
-        <div className="field field-color">
-          <label htmlFor="body-color">顏色</label>
-          <input id="body-color" type="color" value={body.color} onChange={(e) => s.update(id, { color: e.target.value }, 'color')} />
-        </div>
+        <ColorField id="body-color" label="顏色" value={body.color} onChange={(c) => s.update(id, { color: c }, 'color')} onPick={(c) => s.update(id, { color: c })} />
       )}
 
       <Section id="place" title="位置（mm）、角度、縮放">

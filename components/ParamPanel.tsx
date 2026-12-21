@@ -5,6 +5,8 @@ import { evaluate, isPlainNumber, type Vars } from '@/lib/expr';
 import { MAX_MESH_BYTES, putMesh } from '@/lib/mesh-store';
 import { MESH_EXTENSIONS } from '@/lib/mesh-import';
 import { useUiPref } from '@/lib/ui-prefs';
+import { COLOR_PAIRS } from '@/lib/swatches';
+import ColorField from './ColorField';
 import { isImageValue, parseMeshValue, type ImageParam, type MeshParam, type NumberParam, type ParamDef, type ParamSchema, type ParamValue, type Values } from '@/lib/template';
 
 interface ParamPanelProps {
@@ -23,6 +25,10 @@ interface ParamPanelProps {
   onChangeMany?: (patch: Values) => void;
   /** Values to compare with: a field that differs is marked and gets a 還原 link. */
   baseline?: Values;
+  /** Bring this field into view and fold its swatches out (a part was clicked in the preview). */
+  reveal?: { key: string; n: number } | null;
+  /** Shown after the quick fields (or after everything when there are none). */
+  afterQuick?: React.ReactNode;
 }
 
 export interface Formulas {
@@ -34,25 +40,41 @@ export interface Formulas {
   error?: (key: string) => string | undefined;
 }
 
-/** Two-colour sets for plate + text. Names say what they look like; the codes can be changed after. */
-export const COLOR_PAIRS: { name: string; colors: [string, string] }[] = [
-  { name: '森林', colors: ['#1f3a2a', '#e6cba0'] },
-  { name: '海軍藍', colors: ['#1f2f4a', '#f2efe6'] },
-  { name: '石墨', colors: ['#2b2b2b', '#f29a4a'] },
-];
+export { COLOR_PAIRS };
 
 const same = (a: ParamValue | undefined, b: ParamValue | undefined) => (typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : a === b);
 const show = (v: ParamValue | undefined) => (typeof v === 'boolean' ? (v ? '開' : '關') : typeof v === 'string' && v.length > 24 ? `${v.slice(0, 24)}…` : String(v));
 
-export default function ParamPanel({ schema, values, onChange, idPrefix = '', formulas, quick, colorPair, onChangeMany, baseline }: ParamPanelProps) {
+export default function ParamPanel({ schema, values, onChange, idPrefix = '', formulas, quick, colorPair, onChangeMany, baseline, reveal, afterQuick }: ParamPanelProps) {
   const [advOpen, setAdvOpen] = useUiPref<boolean>(`advanced:${idPrefix || 'params'}`, false);
+  const many = (patch: Values) => {
+    if (onChangeMany) onChangeMany(patch);
+    else for (const [k, v] of Object.entries(patch)) onChange(k, v);
+  };
+  const root = useRef<HTMLDivElement>(null);
+  const revealKey = reveal?.key;
+  const revealN = reveal?.n;
+  useEffect(() => {
+    if (!revealKey) return;
+    if (quick?.length && !quick.includes(revealKey)) setAdvOpen(true);
+    const t = setTimeout(() => {
+      const el = root.current?.querySelector<HTMLElement>(`[data-param="${revealKey}"]`);
+      if (!el) return;
+      el.scrollIntoView({ block: 'center' });
+      el.classList.remove('flash');
+      void el.offsetWidth;
+      el.classList.add('flash');
+    }, 60);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealKey, revealN]);
   const visible = (def: ParamDef) => !def.visibleIf || def.visibleIf(values);
   const field = (key: string, def: ParamDef) => {
     const base = baseline?.[key];
     const changed = baseline !== undefined && base !== undefined && !same(base, values[key]) && !formulas?.get(key);
     return (
-      <div key={key} className={`pf${changed ? ' changed' : ''}`}>
-        <Field id={idPrefix + key} def={def} value={values[key]} onChange={(v) => onChange(key, v)} formula={formulas && { ...formulas, key }} />
+      <div key={key} className={`pf${changed ? ' changed' : ''}`} data-param={key}>
+        <Field id={idPrefix + key} def={def} value={values[key]} onChange={(v) => onChange(key, v)} onPick={(v) => many({ [key]: v })} open={reveal?.key === key ? reveal.n : undefined} formula={formulas && { ...formulas, key }} />
         {changed && (
           <button type="button" className="link field-reset" aria-label={`還原「${def.label}」為 ${show(base)}`} onClick={() => onChange(key, base!)}>
             ↺ 還原（{show(base)}）
@@ -74,17 +96,16 @@ export default function ParamPanel({ schema, values, onChange, idPrefix = '', fo
               className={on ? 'secondary on' : 'secondary'}
               aria-pressed={on}
               title={`${p.colors[0]} ＋ ${p.colors[1]}`}
-              onClick={() => {
-                const patch = { [colorPair[0]]: p.colors[0], [colorPair[1]]: p.colors[1] };
-                if (onChangeMany) onChangeMany(patch);
-                else for (const [k, v] of Object.entries(patch)) onChange(k, v);
-              }}
+              onClick={() => many({ [colorPair[0]]: p.colors[0], [colorPair[1]]: p.colors[1] })}
             >
               <i className="pair-chip" style={{ background: `linear-gradient(135deg, ${p.colors[0]} 50%, ${p.colors[1]} 50%)` }} aria-hidden="true" />
               {p.name}
             </button>
           );
         })}
+        <button type="button" className="secondary pair-swap" title="兩個顏色對調" onClick={() => many({ [colorPair[0]]: values[colorPair[1]], [colorPair[1]]: values[colorPair[0]] })}>
+          ⇄ 交換
+        </button>
       </div>
     </div>
   );
@@ -108,11 +129,12 @@ export default function ParamPanel({ schema, values, onChange, idPrefix = '', fo
     const first = quick.filter((k) => schema[k] && visible(schema[k])).map((k) => [k, schema[k]] as [string, ParamDef]);
     const rest = Object.entries(schema).filter(([k, d]) => !quick.includes(k) && visible(d));
     return (
-      <div className="params">
+      <div className="params" ref={root}>
         <fieldset className="param-group quick-group">
           <legend>常用設定</legend>
           {first.map(([k, d]) => (colorPair && k === colorPair[0] ? [swatches, field(k, d)] : field(k, d)))}
         </fieldset>
+        {afterQuick}
         {rest.length > 0 && (
           <details className="advanced" open={advOpen} onToggle={(e) => setAdvOpen((e.currentTarget as HTMLDetailsElement).open)}>
             <summary>
@@ -125,7 +147,12 @@ export default function ParamPanel({ schema, values, onChange, idPrefix = '', fo
       </div>
     );
   }
-  return <div className="params">{grouped(Object.entries(schema).filter(([, d]) => visible(d)))}</div>;
+  return (
+    <div className="params" ref={root}>
+      {grouped(Object.entries(schema).filter(([, d]) => visible(d)))}
+      {afterQuick}
+    </div>
+  );
 }
 
 function Field({
@@ -133,12 +160,16 @@ function Field({
   def,
   value,
   onChange,
+  onPick,
+  open,
   formula,
 }: {
   id: string;
   def: ParamDef;
   value: ParamValue;
   onChange: (v: ParamValue) => void;
+  onPick?: (v: ParamValue) => void;
+  open?: number;
   formula?: Formulas & { key: string };
 }) {
   const inputId = `param-${id}`;
@@ -188,16 +219,7 @@ function Field({
   }
 
   if (def.type === 'color') {
-    return (
-      <div className="field field-color">
-        <label htmlFor={inputId}>{def.label}</label>
-        <span className="color-pick">
-          <code>{String(value).toUpperCase()}</code>
-          <input id={inputId} type="color" value={String(value)} onChange={(e) => onChange(e.target.value)} />
-        </span>
-        {def.help && <small className="help">{def.help}</small>}
-      </div>
-    );
+    return <ColorField id={inputId} label={def.label} value={String(value)} onChange={onChange} onPick={onPick} help={def.help} open={open} />;
   }
 
   if (def.type === 'image') {

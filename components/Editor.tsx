@@ -1,6 +1,8 @@
 'use client';
 
 import { recordRecent } from '@/lib/library-prefs';
+import { colorKeys, sameColor, schemeOf } from '@/lib/swatches';
+import ColorCompare from './ColorCompare';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { getTemplate } from '@/templates';
@@ -234,6 +236,47 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
     setValues((v) => ({ ...v, [key]: value }));
   }, []);
 
+  // One-click colour changes (swatches, swap, a compared scheme) can be taken back one at a time.
+  const colorHist = useRef<Values[]>([]);
+  const [colorUndos, setColorUndos] = useState(0);
+  const valuesRef = useRef(values);
+  valuesRef.current = values;
+  const applyColors = useCallback((patch: Values) => {
+    const cur = valuesRef.current;
+    if (Object.entries(patch).every(([k, v]) => cur[k] === v)) return;
+    colorHist.current = [...colorHist.current.slice(-19), cur];
+    setColorUndos(colorHist.current.length);
+    setValues({ ...cur, ...patch });
+  }, []);
+  const undoColors = useCallback(() => {
+    const prev = colorHist.current.pop();
+    setColorUndos(colorHist.current.length);
+    if (!prev) return;
+    // Only the colour scheme goes back; text and sizes edited since stay.
+    setValues((v) => ({ ...v, ...schemeOf(template.params, prev) }));
+  }, [template.params]);
+
+  // Click a part in the preview: go to the field that sets its colour.
+  const [reveal, setReveal] = useState<{ key: string; n: number } | null>(null);
+  const [partMsg, setPartMsg] = useState<string | null>(null);
+  const onPartClick = useCallback(
+    (i: number) => {
+      const part = parts[i];
+      if (!part) return;
+      const cur = valuesRef.current;
+      const key = colorKeys(template.params, cur).find((k) => sameColor(cur[k], part.color)) ?? (template.params.palette && cur.palette !== 'custom' ? 'palette' : undefined);
+      if (!key) {
+        setPartMsg(`「${part.name}」的顏色是固定的，這個模板沒有對應的顏色欄位`);
+        setTimeout(() => setPartMsg(null), 4000);
+        return;
+      }
+      setPartMsg(null);
+      setTab('props');
+      setReveal({ key, n: Date.now() });
+    },
+    [parts, template.params],
+  );
+
   const printer = PRINTERS.find((p) => p.id === printerId) ?? PRINTERS[0];
   // Each object is placed on the bed on its own (split baseplates, multiple
   // pieces), so the bed check is per object, not for the whole layout.
@@ -342,7 +385,18 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
             schema={template.params}
             values={values}
             onChange={onChange}
-            onChangeMany={(patch) => setValues((v) => ({ ...v, ...patch }))}
+            onChangeMany={applyColors}
+            reveal={reveal}
+            afterQuick={
+              <ColorCompare
+                templateId={templateId}
+                schema={template.params}
+                values={values}
+                onApply={applyColors}
+                getCanvas={() => stageRef.current?.querySelector('canvas')}
+                onUndo={colorUndos > 0 ? undoColors : undefined}
+              />
+            }
             quick={template.quick}
             colorPair={template.colorPair}
             baseline={baseline}
@@ -393,8 +447,14 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           view={viewReq}
           onView={setActiveView}
           showDims={showDims && !capturing}
+          onPartClick={onPartClick}
         />
         <div className="stage-top">
+          {partMsg && (
+            <div className="banner banner-info part-msg" role="status">
+              {partMsg}
+            </div>
+          )}
           {error && (
             <div className="banner banner-error" role="alert">
               {error}（預覽顯示的是上一個有效結果）

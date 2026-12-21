@@ -33,12 +33,14 @@ interface ViewerProps {
   onView?: (v: ViewName | null) => void;
   /** Outline the whole model with its lengths. */
   showDims?: boolean;
+  /** A part was clicked (not dragged): its index in `parts`. */
+  onPartClick?: (index: number) => void;
 }
 
 /** Model space is Z-up (like slicers); three.js is Y-up. Rotate the model group. */
 export const Z_UP: [number, number, number] = [-Math.PI / 2, 0, 0];
 
-export default function Viewer({ parts, bed, fitKey, overBed, marks, focus, view, onView, showDims }: ViewerProps) {
+export default function Viewer({ parts, bed, fitKey, overBed, marks, focus, view, onView, showDims, onPartClick }: ViewerProps) {
   const box = useMemo(() => boxOf(parts), [parts]);
   // Double-click a part: bring it into view from the current direction.
   const [focusBox, setFocusBox] = useState<FocusBox | null>(null);
@@ -59,6 +61,7 @@ export default function Viewer({ parts, bed, fitKey, overBed, marks, focus, view
           <PartMesh
             key={`${p.name}-${i}`}
             part={p}
+            onClick={onPartClick && (() => onPartClick(i))}
             onDoubleClick={() => {
               const b = boxOf([p]);
               if (b) setFocusBox({ ...b, key: Date.now() });
@@ -84,7 +87,7 @@ export default function Viewer({ parts, bed, fitKey, overBed, marks, focus, view
   );
 }
 
-function PartMesh({ part, onDoubleClick }: { part: MeshPart; onDoubleClick?: () => void }) {
+function PartMesh({ part, onClick, onDoubleClick }: { part: MeshPart; onClick?: () => void; onDoubleClick?: () => void }) {
   const geometry = useMemo(() => {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(part.positions, 3));
@@ -99,7 +102,15 @@ function PartMesh({ part, onDoubleClick }: { part: MeshPart; onDoubleClick?: () 
   useEffect(() => () => geometry.dispose(), [geometry]);
 
   return (
-    <mesh geometry={geometry} onDoubleClick={(e) => { e.stopPropagation(); onDoubleClick?.(); }}>
+    <mesh
+      geometry={geometry}
+      onClick={(e) => {
+        // A drag that orbits the camera also ends in a click: only a still pointer counts.
+        if (!onClick || e.delta > 3) return;
+        e.stopPropagation();
+        onClick();
+      }}
+      onDoubleClick={(e) => { e.stopPropagation(); onDoubleClick?.(); }}>
       <meshStandardMaterial color={part.color} roughness={0.55} metalness={0.05} />
     </mesh>
   );

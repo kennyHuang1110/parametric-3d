@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 mkdir -p logs shots
 if ! curl -s -o /dev/null http://localhost:3123/; then echo "no server on :3123 (npx next start -p 3123)"; exit 2; fi
 : > logs/e-summary.txt
-ALL="smoke arcs centre constraints cube dims drop finish gifts lines m7 m8 m9 m10 meshprep numbox office robust rules section sketch studio-drag studio vars vec steps imagebody issues colors keyring sbatch printer exportgate objects sbatch2 text2 targets designs colorlogo hardware layout uiux views library"
+ALL="smoke arcs centre constraints cube dims drop finish gifts lines m7 m8 m9 m10 meshprep numbox office robust rules section sketch studio-drag studio vars vec steps imagebody issues colors keyring sbatch printer exportgate objects sbatch2 text2 targets designs colorlogo hardware layout uiux views library palette"
 bad=0
 for t in ${*:-$ALL}; do
   s=$(date +%s)
