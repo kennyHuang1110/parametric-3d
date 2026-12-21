@@ -61,6 +61,8 @@ export type Shape =
       twist: number;
       /** Revolve angle around the sketch's Y axis. */
       angle: number;
+      /** Outline moved outward (+) or inward (−) by this many mm before extruding: a clearance around a traced shape. */
+      grow: number;
     }
   | { kind: 'mesh'; ref: string; repair: 'auto' | 'rebuild'; detail: number }
   | { kind: 'template'; templateId: string; values: Values }
@@ -168,7 +170,7 @@ export function defaultShape(kind: ShapeKind): Shape {
     case 'text':
       return { kind, text: '你好', size: 10, depth: 2, font: DEFAULT_FONT, spacing: 0, bold: 0, arcR: 0, arcSide: 'top', arcTurn: 0, fitW: 0, minSize: 4 };
     case 'sketch':
-      return { kind, loops: [rectLoop(30, 20)], dims: [], mode: 'extrude', h: 10, dir: 'up', taper: 100, twist: 0, angle: 360 };
+      return { kind, loops: [rectLoop(30, 20)], dims: [], mode: 'extrude', h: 10, dir: 'up', taper: 100, twist: 0, angle: 360, grow: 0 };
     case 'fastener':
       return { ...DEFAULT_FASTENER };
     case 'split':

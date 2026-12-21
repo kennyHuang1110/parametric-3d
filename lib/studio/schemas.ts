@@ -51,6 +51,7 @@ export const SHAPE_SCHEMAS: Record<ShapeKind, ParamSchema> = {
     taper: p.number({ label: '頂端大小', unit: '%', min: 0, max: 400, step: 1, default: 100, visibleIf: (v) => v.mode !== 'revolve', help: '小於 100 會越往上越小（以草圖原點為中心縮）。' }),
     twist: p.number({ label: '扭轉', unit: '°', min: -720, max: 720, step: 5, default: 0, visibleIf: (v) => v.mode !== 'revolve' }),
     angle: p.number({ label: '旋轉角度', unit: '°', min: 1, max: 360, step: 1, default: 360, visibleIf: (v) => v.mode === 'revolve' }),
+    grow: p.number({ label: '輪廓外擴', unit: 'mm', min: -20, max: 20, step: 0.1, default: 0, visibleIf: (v) => v.mode !== 'revolve', help: '整圈往外（正）或往內（負）移動。挖工具槽時填間隙，例如 0.5。' }),
   },
   mesh: {
     ref: p.mesh({ label: '模型檔', help: '檔案只存在這個瀏覽器裡。' }),

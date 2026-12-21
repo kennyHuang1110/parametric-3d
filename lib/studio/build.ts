@@ -281,8 +281,13 @@ export function shapeSolid(s: Shape, deps: SceneDeps, note?: (msg: string) => vo
     }
     case 'sketch': {
       const twist = s.mode === 'revolve' ? 0 : Number(s.twist) || 0;
-      const cs = sketchSection(M, s.loops, twist ? 1 : 0);
+      let cs = sketchSection(M, s.loops, twist ? 1 : 0);
       if (cs.isEmpty()) throw new Error('草圖是空的（點太少或線交錯）');
+      const grow = Number(s.grow) || 0;
+      if (grow && s.mode !== 'revolve') {
+        cs = cs.offset(grow, 'Round', 2, 48);
+        if (cs.isEmpty()) throw new Error('內縮太多，輪廓不見了');
+      }
       if (s.mode === 'revolve') {
         const deg = Math.max(1, Math.min(360, Math.abs(s.angle) || 360));
         const m = cs.revolve(96, deg);

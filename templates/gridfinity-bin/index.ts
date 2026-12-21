@@ -37,8 +37,9 @@ export default defineTemplate({
     }),
     lip: p.boolean({ label: '堆疊唇緣', default: true, group: '結構', help: '讓上面可以疊另一個收納盒（多 3.8 mm 高）。' }),
     wall: p.number({ label: '壁厚', unit: 'mm', min: 0.95, max: 2.4, step: 0.05, default: 1.2, group: '結構' }),
-    dividersX: p.integer({ label: '橫向隔板', min: 0, max: 8, default: 0, group: '分格', help: '沿寬度方向平均分格。' }),
-    dividersY: p.integer({ label: '縱向隔板', min: 0, max: 8, default: 0, group: '分格' }),
+    solid: p.boolean({ label: '實心（不挖空）', default: false, group: '結構', help: '盒子到「高」為止是實心的，用來自己挖工具的形狀（自由設計的「照片收納槽」會用到）。' }),
+    dividersX: { ...p.integer({ label: '橫向隔板', min: 0, max: 8, default: 0, group: '分格', help: '沿寬度方向平均分格。' }), visibleIf: (v) => v.solid !== true },
+    dividersY: { ...p.integer({ label: '縱向隔板', min: 0, max: 8, default: 0, group: '分格' }), visibleIf: (v) => v.solid !== true },
     magnets: p.boolean({
       label: '磁鐵孔', default: false, group: '底部',
       help: '每格 4 個 Ø6.5 × 2.4 mm 孔，放 6 × 2 mm 磁鐵。孔頂是水平的，切片會用架橋處理。',
@@ -74,7 +75,12 @@ export default defineTemplate({
     // Cavity as a stack of insets from the outer wall.
     const inset = (z: number, d: number) => ({ z, w: W - 2 * d, d: D - 2 * d, r: Math.max(0.3, R_OUT - d) });
     const wall = v.wall;
-    const cavity = v.lip
+    // Solid: filled up to H; only the lip's inside (above H) is cleared so another bin still stacks on it.
+    const cavity = v.solid
+      ? v.lip
+        ? stack(M, [inset(H, LIP_DEPTH), inset(H + 0.7, 1.9), inset(H + 2.5, 1.9), inset(lipTop, LIP_TOP_WALL), inset(lipTop + 1, LIP_TOP_WALL)])
+        : null
+      : v.lip
       ? stack(M, [
           inset(FLOOR, wall),
           // 45° support so the lip isn't printed in mid-air over a thinner wall.
@@ -86,7 +92,7 @@ export default defineTemplate({
           inset(lipTop + 1, LIP_TOP_WALL),
         ])
       : stack(M, [inset(FLOOR, wall), inset(H + 1, wall)]);
-    solid = solid.subtract(cavity);
+    if (cavity) solid = solid.subtract(cavity);
 
     // Dividers stop 1 mm under the rim: a bin stacked on top sinks its feet
     // about 0.35 mm below H.
@@ -101,7 +107,7 @@ export default defineTemplate({
       const y = -innerD / 2 + (innerD * k) / (v.dividersY + 1);
       dividers.push(Manifold.cube([W, 1.2, divH]).translate([-W / 2, y - 0.6, FLOOR - 0.01]));
     }
-    if (dividers.length) solid = solid.add(Manifold.union(dividers).intersect(outer));
+    if (dividers.length && !v.solid) solid = solid.add(Manifold.union(dividers).intersect(outer));
 
     if (v.magnets) {
       const hole = Manifold.cylinder(MAGNET.depth + 1, MAGNET.r, MAGNET.r, 48).translate([0, 0, -1]);

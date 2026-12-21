@@ -46,6 +46,7 @@ import { getDesign, saveDesign } from '@/lib/studio/designs';
 import { canvasThumb } from '@/lib/presets-client';
 import ColorField from '../ColorField';
 import CheckWalk from '../CheckWalk';
+import PhotoPocketDialog from './PhotoPocketDialog';
 import { DEFAULT_SHOWCASE, normalizeShowcase, type ShowcaseSettings } from '@/lib/showcase';
 import { downloadPicture, ShowcaseBar } from '../Showcase';
 import { issueText, orderIssues, stepIssue } from '@/lib/issues';
@@ -131,6 +132,7 @@ export default function Studio() {
   const [fileMsg, setFileMsg] = useState<string | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
   const [savingDesign, setSavingDesign] = useState(false);
+  const [photoOpen, setPhotoOpen] = useState(false);
   const [designName, setDesignName] = useState('');
   /** True for the frames in which the preview is captured: no selection highlight or gizmo in the picture. */
   const [capturing, setCapturing] = useState(false);
@@ -439,7 +441,7 @@ export default function Studio() {
       name: `面上草圖 ${project.bodies.filter((b) => b.shape.kind === 'sketch').length + 1}`,
       pos: [r(point[0]), r(point[1]), r(point[2])],
       rot: faceRotation(normal),
-      shape: { kind: 'sketch', loops: [rectLoop(20, 20)], dims: [], mode: 'extrude', h: 5, dir: 'up', taper: 100, twist: 0, angle: 360 },
+      shape: { kind: 'sketch', loops: [rectLoop(20, 20)], dims: [], mode: 'extrude', h: 5, dir: 'up', taper: 100, twist: 0, angle: 360, grow: 0 },
     });
     setSketching(useStudio.getState().selected);
   };
@@ -678,6 +680,9 @@ export default function Studio() {
                   </option>
                 ))}
               </select>
+              <button type="button" className="secondary photo-open" onClick={() => setPhotoOpen(true)} title="拍工具的照片，做成剛好放得下它的 Gridfinity 收納槽">
+                照片收納槽…
+              </button>
             </details>
 
             <section className="studio-tree">
@@ -1064,6 +1069,21 @@ export default function Studio() {
         onStl={() => downloadBlob(toBinaryStl(parts), `${safeFileName(stamp())}.stl`)}
         on3mf={() => void export3mf()}
       />
+      {photoOpen && (
+        <PhotoPocketDialog
+          existing={project.bodies}
+          onClose={() => setPhotoOpen(false)}
+          onAdd={(bodies, note) => {
+            const st = useStudio.getState();
+            // One step: the bin, the pocket and the notch come and go together on undo.
+            st.commit({ ...st.project, bodies: [...st.project.bodies, ...bodies] });
+            st.select(bodies[1]?.id ?? bodies[0].id);
+            setPhotoOpen(false);
+            setFileMsg(note);
+            setFitKey((n) => n + 1);
+          }}
+        />
+      )}
       {batchOpen && <StudioBatchDialog project={project} bed={printer.bed} printerName={printer.name} onClose={() => setBatchOpen(false)} />}
     </div>
   );

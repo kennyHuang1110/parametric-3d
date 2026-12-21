@@ -335,7 +335,7 @@ Preset 名稱就是檔名：最多 60 字，不能有 `\ / : * ? " < > | %`，�
 | 32 | 多色：依部件分色、依高度換色（對齊列印層、建議高度、預覽分段與換色線、層號表、匯出時按高度切成部件）；部件重疊檢查 | 完成 |
 | 33 | 專案檔可攜：存檔時打包匯入的模型檔（base64，依 SHA-256 驗證），開啟時先還原到 IndexedDB；乾淨瀏覽器實測改姓名、換浮雕圖後分件一致 | 完成 |
 | 34 | 自由設計批次客製：CSV 設定變數（數字或公式）、文字物件、檔名；先逐列建模檢查（公式錯誤、文字超出、成型範圍），再打包；文字超出檢查也加進時間軸 | 完成 |
-| 35 | 測試進 repo（`tests/unit` 48 套、`tests/e2e` 47 套，node 直接載入 .ts）；印表機選擇在模板頁與自由設計共用（`lib/printers.ts`，localStorage `p3d:printer`，找不到時提示並用預設）；開發規劃見 `docs/ROADMAP.md` | 完成 |
+| 35 | 測試進 repo（`tests/unit` 49 套、`tests/e2e` 48 套，node 直接載入 .ts）；印表機選擇在模板頁與自由設計共用（`lib/printers.ts`，localStorage `p3d:printer`，找不到時提示並用預設）；開發規劃見 `docs/ROADMAP.md` | 完成 |
 | 36 | 匯出閘門（`lib/studio/export-gate.ts`）：自由設計的匯出按鈕和批次客製用同一條規則——計算中（含排隊中的新版本）、建模失敗、只預覽到某步、公式錯誤、某一步出錯、模型是空的都擋下並說明原因；步驟提醒與超出成型範圍只提示。建模佇列回報「後面還有新請求」，舊結果不再被當成已完成 | 完成 |
 | 37 | 列印物件（`lib/studio/objects.ts`）：專案多一個 `objects: {id, name}[]`，每個「加上」的物件可以指定屬於哪一件（側欄「列印物件」，新建、改名、移回預設；沒人用的自動移除）。Worker 給每個部件 `object`（鍵，帶 id）和 `objectName`，3MF 一件一個 build item（同名也分開），依高度換色先分件再切段，成型範圍逐件檢查並列出超出的件，時間軸顯示件名標籤。舊專案沒有 `objects` 時全部在預設的「模型」裡 | 完成 |
 | 38 | 批次欄位防錯：`batchColumns` 回報衝突（文字物件和變數同名、兩個文字物件同名、名稱和檔名欄位撞名），批次視窗列出並停用範本與檢查，`parseStudioBatch` 拒絕，不再默默略過 | 完成 |
@@ -352,6 +352,7 @@ Preset 名稱就是檔名：最多 60 字，不能有 `\ / : * ? " < > | %`，�
 | 49 | UI-06 顏色：`lib/swatches.ts`（17 個有名字的常用色、六組雙色配色、`colorLabel` 給出「橘／接近橘」、`usedColors`／`replaceColor`／`swapColors`／`mapColors` 只動目前分色方式下看得到的顏色：依部件時是物件、圖片另一色與色層，依高度時是底色與各段；挖除與隱藏的物件不列入；順序、群組、列印物件、換色高度不動）、`components/ColorField.tsx`（名稱＋色碼＋調色盤＋可展開色票，模板頁與自由設計共用）、`components/ColorCompare.tsx`（模板頁配色比較：最多四組，含預覽縮圖，localStorage `p3d:compare:<模板>`，套用只改顏色參數與 palette）、模板頁一鍵換色的復原堆疊（只還原配色）、點部件跳到對應顏色欄位（以顏色比對參數，辦公室三件組跳到「配色」，固定色則提示）。自由設計的替換與交換各為一步復原。驗收見 `tests/e2e/palette.mjs` | 完成 |
 | 50 | UI-07 完整檢查：`lib/issues.ts` 加 `orderIssues`（重疊→孔邊→薄壁→細線→懸空，架橋不列）、`issueText`、`stepIssue`（循環）；`components/CheckWalk.tsx` 預覽上方的導覽列（第 N／M 項、上一項／下一項、返回編輯；自由設計多「修改這個物件」）；`CameraRig` 的 `hold`／`restoreKey`：平時每格記住鏡頭，檢查期間凍結，返回時先清掉軌道控制的慣性再還原；自由設計記住進入前的選取並還原，分頁不跳。檢查期間強制顯示問題標示；模型重建即結束檢查。`lib/filament.ts` 的 `byFilament` 依顏色合併用量（克、公尺、部件名），超過 `AMS_SLOTS`（4）提醒；依高度換色時以切出來的色段計算。驗收見 `tests/e2e/checkwalk.mjs`（含編輯後狀態依序為 busy→pending→結果） | 完成 |
 | 51 | UI-08 展示模式：`lib/showcase.ts`（背景 6 種含透明、燈光 4 組以模型座標定義、材質外觀 4 種只改 roughness／metalness；`normalizeShowcase`、`lookOf`，沒有設定時就是編輯外觀；`pictureName`）、`components/Showcase.tsx`（`SceneLook` 兩個預覽共用的背景與燈光、`FinishContext` 傳材質外觀、`ShowcaseBar`、`downloadPicture` 把畫布存成 PNG）。展示時不畫格線（可開）、問題標示、尺寸與選取外框、控制器、挖除物件的殘影、剖面框、換色線；自由設計的編輯快捷鍵停用、點預覽不改選取。外觀存 `p3d:ui` 的 `showcase`，模式本身不記。不經過幾何與專案資料，匯出不受影響。驗收見 `tests/e2e/showcase.mjs`（展示前、中、後的 3MF 完全相同） | 完成 |
+| 52 | 第七階段 照片收納槽：`lib/photo-trace.ts`（純函式：四點 `homography`、`rectify` 以雙線性取樣拉正成 4 px/mm 俯視圖並依標記邊長判斷橫直、`findSheet` 以 Otsu 門檻找最大亮區並取四個方向的極點當紙角、`traceTool` 取紙面最大深色連通區的外輪廓並以 RDP 化簡到 160 點內、`fitBin` 依外形＋間隙＋邊距算格數與高度）、`components/studio/PhotoPocketDialog.tsx`（選照片、拖曳或鍵盤調四角、門檻、間隙／深度／手指槽）。產出三個可編輯物件：實心 Gridfinity 盒（模板新增 `solid`）、工具槽（草圖挖除，草圖新增 `grow` 外擴，`CrossSection.offset`）、手指槽。未做：自動校正鏡頭變形、多個工具一次排版、抽屜配置、薄框試印模板。驗收見 `tests/unit/phototrace.mjs`、`tests/e2e/photopocket.mjs`；真實照片與實物取放待人工驗證 | 完成，待實際列印 |
 
 ## 風險
 
