@@ -46,6 +46,8 @@ import { getDesign, saveDesign } from '@/lib/studio/designs';
 import { canvasThumb } from '@/lib/presets-client';
 import ColorField from '../ColorField';
 import CheckWalk from '../CheckWalk';
+import { DEFAULT_SHOWCASE, normalizeShowcase, type ShowcaseSettings } from '@/lib/showcase';
+import { downloadPicture, ShowcaseBar } from '../Showcase';
 import { issueText, orderIssues, stepIssue } from '@/lib/issues';
 import { recordRecent } from '@/lib/library-prefs';
 import { estimate } from '@/lib/estimate';
@@ -285,11 +287,23 @@ export default function Studio() {
     setWalk(null);
   }, [buildId]);
 
+  // Showcase: the preview dressed up for a picture. Display only; leaving puts everything back.
+  const [show, setShow] = useState(false);
+  const [lookPref, setLookPref] = useUiPref<ShowcaseSettings>('showcase', DEFAULT_SHOWCASE);
+  const look = useMemo(() => normalizeShowcase(lookPref), [lookPref]);
+  const showRef = useRef(false);
+  showRef.current = show;
+
   // Keyboard: W/E/R gizmo, Delete, Ctrl+Z/Y, Ctrl+D, Esc, F.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.closest('input, textarea, select, [contenteditable]')) return;
+      // In showcase nothing is selected on screen: editing keys (Delete, Ctrl+D, W/E/R) must not act unseen.
+      if (showRef.current) {
+        if (e.key === 'Escape' && !el.closest('[role=menu], [role=dialog], .modal, .more-menu')) setShow(false);
+        return;
+      }
       // Menus and dialogs handle their own keys (Esc closes them; Delete must not delete a body).
       if (el.closest('[role=menu], [role=dialog], .modal, .more-menu') || document.querySelector('.modal')) return;
       if (e.isComposing) return;
@@ -508,6 +522,7 @@ export default function Studio() {
       data-right={rightOpen ? undefined : 'closed'}
       data-expand={expand || undefined}
       data-mode={editMode}
+      data-show={show || undefined}
     >
       <TopBar
         title={designName || '自由設計'}
@@ -786,8 +801,8 @@ export default function Studio() {
             tools={tools}
             local={local}
             bodies={project.bodies}
-            selected={capturing ? null : selected}
-            onSelect={s.select}
+            selected={capturing || show ? null : selected}
+            onSelect={show ? () => {} : s.select}
             onPlace={(id, place) => {
               const st = useStudio.getState();
               const b = st.project.bodies.find((x) => x.id === id);
@@ -809,17 +824,18 @@ export default function Studio() {
             bed={printer.bed}
             overBed={overBed}
             fitKey={fitKey}
-            marks={(showMarks || walk !== null) && analysed && analysis ? analysis.parts : null}
+            marks={(showMarks || walk !== null) && !show && analysed && analysis ? analysis.parts : null}
             camHold={walk !== null}
             camRestore={camRestore}
             picking={picking}
             onPickFace={sketchOnFace}
             onPickCancel={() => setPicking(false)}
             section={section}
-            measuring={measuring}
-            measurePts={measurePts}
+            measuring={measuring && !show}
+            measurePts={show ? [] : measurePts}
             onMeasurePt={(p) => setMeasurePts((old) => (old.length >= 2 ? [p] : [...old, p]))}
-            focus={focus}
+            focus={show ? null : focus}
+            show={show ? look : null}
             bands={bands}
             bandLayers={bandLayers}
             view={viewReq}
@@ -844,6 +860,17 @@ export default function Studio() {
         )}
 
         <div className="stage-top">
+          {show && (
+            <ShowcaseBar
+              settings={look}
+              onChange={setLookPref}
+              onExit={() => setShow(false)}
+              onPicture={() => {
+                const canvas = document.querySelector<HTMLCanvasElement>('.studio-view canvas');
+                if (canvas) void downloadPicture(canvas, designName.trim() || '自由設計').catch((e) => setError((e as Error).message));
+              }}
+            />
+          )}
           {walk !== null && listed[walk] && (
             <CheckWalk
               at={walk}
@@ -1004,7 +1031,7 @@ export default function Studio() {
           )}
         </div>
 
-        {!sketchBody && <ViewCube active={activeView} onView={(v) => setViewReq({ kind: v, key: Date.now() })} onHome={() => setFitKey((n) => n + 1)} />}
+        {!sketchBody && <ViewCube active={activeView} onView={(v) => setViewReq({ kind: v, key: Date.now() })} onHome={() => setFitKey((n) => n + 1)} onShow={show ? undefined : () => { setWalk(null); setFocus(null); setPicking(false); setShow(true); }} />}
         {!quick && (
           <button type="button" className="pane-toggle left" onClick={() => setLeftOpen(!leftOpen)} aria-label={leftOpen ? '收起物件欄' : '展開物件欄'} title={leftOpen ? '收起物件欄' : '展開物件欄'}>
             {leftOpen ? '‹' : '›'}

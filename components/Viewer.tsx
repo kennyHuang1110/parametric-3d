@@ -8,6 +8,8 @@ import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.j
 import type { MeshPart } from '@/lib/geometry-types';
 import { MARK_COLORS, type PartMarks } from '@/lib/marks';
 import FocusMarker, { type Focus } from './FocusMarker';
+import { FinishContext, SceneLook, useFinish } from './Showcase';
+import { lookOf, type ShowcaseSettings } from '@/lib/showcase';
 import { boxOf, CameraRig, DimBox, type FocusBox, type ViewRequest } from './ViewTools';
 import type { ViewName } from '@/lib/views';
 
@@ -34,6 +36,8 @@ interface ViewerProps {
   /** Remember the camera while true; put it back when camRestore changes. */
   camHold?: boolean;
   camRestore?: number;
+  /** Showcase mode: dress the preview up for a picture (no grid, marks or outlines unless asked). */
+  show?: ShowcaseSettings | null;
   /** Outline the whole model with its lengths. */
   showDims?: boolean;
   /** A part was clicked (not dragged): its index in `parts`. */
@@ -43,8 +47,9 @@ interface ViewerProps {
 /** Model space is Z-up (like slicers); three.js is Y-up. Rotate the model group. */
 export const Z_UP: [number, number, number] = [-Math.PI / 2, 0, 0];
 
-export default function Viewer({ parts, bed, fitKey, overBed, marks, focus, view, onView, showDims, onPartClick, camHold, camRestore }: ViewerProps) {
+export default function Viewer({ parts, bed, fitKey, overBed, marks, focus, view, onView, showDims, onPartClick, camHold, camRestore, show }: ViewerProps) {
   const box = useMemo(() => boxOf(parts), [parts]);
+  const look = useMemo(() => lookOf(show), [show]);
   // Double-click a part: bring it into view from the current direction.
   const [focusBox, setFocusBox] = useState<FocusBox | null>(null);
   return (
@@ -54,10 +59,8 @@ export default function Viewer({ parts, bed, fitKey, overBed, marks, focus, view
       // Keep the last frame readable so the editor can capture a thumbnail.
       gl={{ preserveDrawingBuffer: true }}
     >
-      <color attach="background" args={['#1b1d22']} />
-      <hemisphereLight args={['#ffffff', '#3a3f48', 1.1]} />
-      <directionalLight position={[200, 400, 250]} intensity={1.6} />
-      <directionalLight position={[-300, 150, -200]} intensity={0.5} />
+      <SceneLook f="yup" show={show} />
+      <FinishContext.Provider value={look}>
 
       <group rotation={Z_UP}>
         {parts.map((p, i) => (
@@ -71,8 +74,8 @@ export default function Viewer({ parts, bed, fitKey, overBed, marks, focus, view
             }}
           />
         ))}
-        {showDims && box && <DimBox box={box} />}
-        {marks?.length === parts.length &&
+        {showDims && !show && box && <DimBox box={box} />}
+        {!show && marks?.length === parts.length &&
           parts.map((p, i) => (
             <group key={`marks-${p.name}-${i}`}>
               <MarkMesh part={p} tris={marks[i].overhang} color={MARK_COLORS.overhang} />
@@ -80,10 +83,11 @@ export default function Viewer({ parts, bed, fitKey, overBed, marks, focus, view
               <MarkMesh part={p} tris={marks[i].thin} color={MARK_COLORS.thin} />
             </group>
           ))}
-        {focus && <FocusMarker focus={focus} toWorld={zUpToWorld} />}
+        {focus && !show && <FocusMarker focus={focus} toWorld={zUpToWorld} />}
       </group>
+      </FinishContext.Provider>
 
-      <Bed bed={bed} overBed={overBed} />
+      {look.grid && <Bed bed={bed} overBed={overBed} />}
       <OrbitControls makeDefault enableDamping dampingFactor={0.12} />
       <CameraRig f="yup" box={box} home={[0.75, 0.6, 1]} fitKey={fitKey} request={view} focus={focusBox} onView={onView} hold={camHold} restoreKey={camRestore} />
     </Canvas>
@@ -104,6 +108,7 @@ function PartMesh({ part, onClick, onDoubleClick }: { part: MeshPart; onClick?: 
 
   useEffect(() => () => geometry.dispose(), [geometry]);
 
+  const finish = useFinish();
   return (
     <mesh
       geometry={geometry}
@@ -114,7 +119,7 @@ function PartMesh({ part, onClick, onDoubleClick }: { part: MeshPart; onClick?: 
         onClick();
       }}
       onDoubleClick={(e) => { e.stopPropagation(); onDoubleClick?.(); }}>
-      <meshStandardMaterial color={part.color} roughness={0.55} metalness={0.05} />
+      <meshStandardMaterial color={part.color} roughness={finish.roughness} metalness={finish.metalness} />
     </mesh>
   );
 }

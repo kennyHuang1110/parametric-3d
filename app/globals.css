@@ -705,3 +705,20 @@ details.studio-add[open] > summary { margin-bottom: 8px; }
   .walk-text { flex-basis: 100%; order: 3; }
   .walk-actions button { min-height: 44px; }
 }
+
+/* ---------- Showcase mode (UI-08) ---------- */
+.ws[data-show] .gizmo-bar { display: none; }
+.ws[data-show] .stage-top .banner:not(.showcase-bar) { display: none; }
+.showcase-bar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; background: rgba(31, 34, 40, 0.94); border: 1px solid var(--accent); color: var(--text); pointer-events: auto; }
+.showcase-bar label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.showcase-bar label > span { color: var(--muted); }
+.showcase-bar select { min-height: 34px; max-width: 150px; }
+.showcase-actions { display: flex; gap: 6px; margin-left: auto; }
+.showcase-actions button { min-height: 36px; padding: 4px 12px; }
+.showcase-note { flex: 1 0 100%; color: var(--muted); font-size: 12px; }
+@media (max-width: 767px) {
+  .showcase-bar select { min-height: 44px; }
+  .showcase-actions { margin-left: 0; flex: 1 0 100%; }
+  .showcase-actions button { min-height: 44px; flex: 1; }
+  .showcase-note { display: none; }
+}

@@ -222,12 +222,15 @@ export function ViewCube({
   onHome,
   dims,
   onDims,
+  onShow,
 }: {
   active: ViewName | null;
   onView: (v: ViewName) => void;
   onHome: () => void;
   dims?: boolean;
   onDims?: (on: boolean) => void;
+  /** Enter showcase mode. */
+  onShow?: () => void;
 }) {
   // Isometric cube, 56 px: top, front (left face as seen) and right faces.
   const faces: { v: ViewName; label: string; pts: string; tx: number; ty: number }[] = [
@@ -267,6 +270,11 @@ export function ViewCube({
         {onDims && (
           <button type="button" className={`secondary${dims ? ' on' : ''}`} aria-pressed={!!dims} onClick={() => onDims(!dims)} title="顯示整個模型的長寬高">
             尺寸
+          </button>
+        )}
+        {onShow && (
+          <button type="button" className="secondary view-show" onClick={onShow} title="換背景、燈光、材質外觀，輸出成品圖">
+            展示
           </button>
         )}
       </div>

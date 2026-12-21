@@ -12,6 +12,8 @@ import type { GizmoMode } from '@/lib/studio/store';
 import { measureText, type Section } from '@/lib/studio/section';
 import { Bed } from '../Viewer';
 import FocusMarker, { type Focus } from '../FocusMarker';
+import { FinishContext, SceneLook, useFinish } from '../Showcase';
+import { lookOf, type ShowcaseSettings } from '@/lib/showcase';
 import { boxOf, CameraRig, DimBox, type FocusBox, type ViewRequest } from '../ViewTools';
 import type { ViewName } from '@/lib/views';
 import type { Band } from '@/lib/studio/colors';
@@ -54,6 +56,8 @@ interface Props {
   /** Remember the camera while true; put it back when camRestore changes. */
   camHold?: boolean;
   camRestore?: number;
+  /** Showcase mode: the look for a picture. The caller also passes no selection, marks or focus. */
+  show?: ShowcaseSettings | null;
 }
 
 
@@ -95,12 +99,15 @@ export default function StudioViewer(props: Props) {
         props.onSelect(null);
       }}
     >
-      <Scene {...props} gizmo={gizmo} />
+      <FinishContext.Provider value={lookOf(props.show)}>
+        <Scene {...props} gizmo={gizmo} />
+      </FinishContext.Provider>
     </Canvas>
   );
 }
 
-function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo, picking, onPickFace, section, measuring, measurePts, onMeasurePt, focus, bands, bandLayers, view, onView, camHold, camRestore }: Props & { gizmo: React.RefObject<number> }) {
+function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode, snap, bed, overBed, fitKey, marks, gizmo, picking, onPickFace, section, measuring, measurePts, onMeasurePt, focus, bands, bandLayers, view, onView, camHold, camRestore, show }: Props & { gizmo: React.RefObject<number> }) {
+  const look = useMemo(() => lookOf(show), [show]);
   // Double-click a body: bring it into view from the current direction. The selection gets an outline with its lengths.
   const [focusBox, setFocusBox] = useState<FocusBox | null>(null);
   const bodyBox = (id: string) => boxOf(parts.some((p) => p.bodyId === id) ? parts.filter((p) => p.bodyId === id) : tools.filter((t) => t.bodyId === id));
@@ -194,10 +201,7 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
 
   return (
     <>
-      <color attach="background" args={['#1b1d22']} />
-      <hemisphereLight args={['#ffffff', '#3a3f48', 1.1]} position={[0, 0, 1]} />
-      <directionalLight position={[200, -250, 400]} intensity={1.6} />
-      <directionalLight position={[-300, 200, 150]} intensity={0.5} />
+      <SceneLook f="zup" show={show} />
 
       {parts.map((p, i) => (
         <PartMesh key={`${p.bodyId}-${i}`} part={p} selected={p.bodyId === selected} onClick={click(p.bodyId)} onDoubleClick={focusOn(p.bodyId)} clip={clip} bands={bands ?? null} />
@@ -210,15 +214,15 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
             <Marks part={p} tris={marks[i].thin} color={MARK_COLORS.thin} clip={clip} />
           </group>
         ))}
-      {tools.map((t, i) => (
+      {!show && tools.map((t, i) => (
         <Ghost key={`${t.bodyId}-${i}`} mesh={t} selected={t.bodyId === selected} onClick={ghostClick(t.bodyId)} onDoubleClick={focusOn(t.bodyId)} clip={clip} />
       ))}
       {selBox && !measuring && !picking && <DimBox box={selBox} />}
 
-      {plane && <SectionFrame parts={parts} section={section} />}
+      {plane && !show && <SectionFrame parts={parts} section={section} />}
       {measurePts.length > 0 && <Measure pts={measurePts} />}
       {focus && <FocusMarker focus={focus} />}
-      {bands && <ChangeLines parts={parts} bands={bands} layers={bandLayers ?? []} />}
+      {bands && !show && <ChangeLines parts={parts} bands={bands} layers={bandLayers ?? []} />}
 
       {body && shape && !picking && !measuring && (
         <>
@@ -244,9 +248,11 @@ function Scene({ parts, tools, local, bodies, selected, onSelect, onPlace, mode,
       )}
 
       {/* Bed is drawn in three's XZ plane; turn it into XY. */}
-      <group rotation={[Math.PI / 2, 0, 0]}>
-        <Bed bed={bed} overBed={overBed} />
-      </group>
+      {look.grid && (
+        <group rotation={[Math.PI / 2, 0, 0]}>
+          <Bed bed={bed} overBed={overBed} />
+        </group>
+      )}
       <OrbitControls makeDefault enableDamping dampingFactor={0.12} />
       <CameraRig f="zup" box={boxOf(parts)} home={[0.55, -0.75, 0.6]} fitKey={fitKey} request={view} focus={focusBox} onView={onView} hold={camHold} restoreKey={camRestore} />
     </>
@@ -286,11 +292,12 @@ function PartMesh({ part, selected, onClick, onDoubleClick, clip, bands }: { par
       })),
     [bands, clip, part.color],
   );
+  const finish = useFinish();
   return (
     <>
       {layers.map((l, i) => (
         <mesh key={i} geometry={geometry} onClick={onClick} onDoubleClick={onDoubleClick} userData={{ kind: 'part' }}>
-          <meshStandardMaterial color={l.color} roughness={0.55} metalness={0.05} emissive={selected ? '#3d5a8a' : '#000000'} clippingPlanes={l.planes} />
+          <meshStandardMaterial color={l.color} roughness={finish.roughness} metalness={finish.metalness} emissive={selected ? '#3d5a8a' : '#000000'} clippingPlanes={l.planes} />
         </mesh>
       ))}
       {/* Cut open, the inside faces show through the cut: drawn flat in the cap colour they read as the cut face. */}

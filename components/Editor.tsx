@@ -20,7 +20,9 @@ import { loadPrinter, PRINTERS, savePrinterId } from '@/lib/printers';
 import { estimate } from '@/lib/estimate';
 import { exportGate, gateTitle } from '@/lib/studio/export-gate';
 import { checkWarnings, printStatus, shortPrinterName } from '@/lib/print-status';
-import { useMedia } from '@/lib/ui-prefs';
+import { useMedia, useUiPref } from '@/lib/ui-prefs';
+import { DEFAULT_SHOWCASE, normalizeShowcase, type ShowcaseSettings } from '@/lib/showcase';
+import { downloadPicture, ShowcaseBar } from './Showcase';
 import TopBar from './TopBar';
 import { ViewCube, type ViewRequest } from './ViewTools';
 import type { ViewName } from '@/lib/views';
@@ -234,6 +236,18 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
     setFocus(null);
     setWalk(null);
   }, [buildId]);
+  // Showcase: the preview dressed up for a picture. Display only; leaving puts everything back.
+  const [show, setShow] = useState(false);
+  const [lookPref, setLookPref] = useUiPref<ShowcaseSettings>('showcase', DEFAULT_SHOWCASE);
+  const look = useMemo(() => normalizeShowcase(lookPref), [lookPref]);
+  useEffect(() => {
+    if (!show) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !(e.target as HTMLElement).closest('select, .more-menu, .modal')) setShow(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [show]);
   const endWalk = () => {
     setWalk(null);
     setFocus(null);
@@ -333,7 +347,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   const baseline = activePreset ? normalizeValues(template.params, activePreset.values) : defaultValues(template.params);
 
   return (
-    <div className="ws editor" data-tab={tab} data-expand={expand || undefined}>
+    <div className="ws editor" data-tab={tab} data-expand={expand || undefined} data-show={show || undefined}>
       <TopBar
         title={template.name}
         printer={shortPrinterName(printer.name)}
@@ -470,9 +484,21 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           view={viewReq}
           onView={setActiveView}
           showDims={showDims && !capturing}
-          onPartClick={onPartClick}
+          onPartClick={show ? undefined : onPartClick}
+          show={show ? look : null}
         />
         <div className="stage-top">
+          {show && (
+            <ShowcaseBar
+              settings={look}
+              onChange={setLookPref}
+              onExit={() => setShow(false)}
+              onPicture={() => {
+                const canvas = stageRef.current?.querySelector('canvas');
+                if (canvas) void downloadPicture(canvas, template.name).catch((e) => setError((e as Error).message));
+              }}
+            />
+          )}
           {walk !== null && listed[walk] && (
             <CheckWalk
               at={walk}
@@ -511,7 +537,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
             </div>
           )}
         </div>
-        <ViewCube active={activeView} onView={(v) => setViewReq({ kind: v, key: Date.now() })} onHome={() => setFitKey((k) => k + 1)} dims={showDims} onDims={setShowDims} />
+        <ViewCube active={activeView} onView={(v) => setViewReq({ kind: v, key: Date.now() })} onHome={() => setFitKey((k) => k + 1)} dims={showDims} onDims={show ? undefined : setShowDims} onShow={show ? undefined : () => { setWalk(null); setFocus(null); setShow(true); }} />
       </main>
 
       <ActionBar
