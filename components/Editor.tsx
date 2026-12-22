@@ -4,6 +4,8 @@ import { recordRecent } from '@/lib/library-prefs';
 import { colorKeys, sameColor, schemeOf } from '@/lib/swatches';
 import ColorCompare from './ColorCompare';
 import CheckWalk from './CheckWalk';
+import LayoutNotes from './LayoutNotes';
+import { worstLevel, type Note } from '@/lib/notes';
 import { issueText, orderIssues, stepIssue } from '@/lib/issues';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
@@ -83,6 +85,8 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   const [stats, setStats] = useState<BuildStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
+  // The same remarks with level and field: what the status line, the check list and the batch judge by.
+  const [issues, setIssues] = useState<Note[]>([]);
   const [fitKey, setFitKey] = useState(0);
   const firstResult = useRef(true);
   const [presets, setPresets] = useState<PresetInfo[]>([]);
@@ -188,6 +192,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           setParts(r.parts);
           setStats(r.stats);
           setNotes(r.notes);
+          setIssues(r.issues ?? []);
           setBuildId(r.buildId);
           setError(null);
           if (firstResult.current) {
@@ -283,6 +288,12 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
     setValues((v) => ({ ...v, ...schemeOf(template.params, prev) }));
   }, [template.params]);
 
+  // A value being tried from the check list (a lighter bold): dropped when the field is changed by hand.
+  const [trial, setTrial] = useState<{ key: string; prev: ParamValue; value: ParamValue } | null>(null);
+  useEffect(() => {
+    if (trial && values[trial.key] !== trial.value) setTrial(null);
+  }, [trial, values]);
+
   // Click a part in the preview: go to the field that sets its colour.
   const [reveal, setReveal] = useState<{ key: string; n: number } | null>(null);
   const [partMsg, setPartMsg] = useState<string | null>(null);
@@ -335,12 +346,36 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
     setWalk(i);
     setFocus({ center: it.center, min: it.min, max: it.max, key: Date.now() });
   };
+  const layoutWarnings = issues.filter((n) => n.level !== 'info');
+  const fieldLabels = useMemo(() => Object.fromEntries(Object.entries(template.params).map(([k, d]) => [k, d.label])), [template.params]);
+  const goNote = (n: Note) => {
+    if (!n.field) return;
+    setTab('props');
+    setReveal({ key: n.field, n: Date.now() });
+    setViewReq({ kind: 'top', key: Date.now() });
+  };
+  // Merged strokes: offer a lighter bold to try; it can be kept or taken back in one step.
+  const boldDef = template.params.bold;
+  const boldNow = Number(values.bold);
+  const merged = issues.some((n) => n.code === 'text.merged' || n.code === 'text.holes-filled');
+  const lighter = Math.floor((boldNow / 2) * 20 + 1e-9) / 20;
+  const offer =
+    merged && boldDef && boldDef.type === 'number' && boldNow > 0 && !trial
+      ? {
+          label: `加粗 ${lighter.toFixed(2)} mm`,
+          onTry: () => {
+            setTrial({ key: 'bold', prev: boldNow, value: lighter });
+            setValues((v) => ({ ...v, bold: lighter }));
+          },
+        }
+      : null;
   const status = printStatus({
     partCount: parts.length,
     busy,
     blocked: gate.blocked,
     analysed,
-    warnings: [...gate.warnings, ...(analysed ? checkWarnings(analysis, print, parts.length) : [])],
+    // Layout remarks that need a look count like any other warning (information does not).
+    warnings: [...gate.warnings, ...layoutWarnings.map((n) => n.text), ...(analysed ? checkWarnings(analysis, print, parts.length) : [])],
   });
   const grams = parts.length ? parts.reduce((n, p) => n + estimate(p.volume, p.area, print).grams, 0) : null;
   // The baseline for 還原: the preset in use, otherwise the template's defaults.
@@ -437,6 +472,25 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           />
         </aside>
         <aside className="pane pane-check" aria-label="檢查" {...panes.register('check')}>
+          <LayoutNotes
+            notes={issues}
+            labels={fieldLabels}
+            onGo={goNote}
+            offer={offer}
+            trial={
+              trial
+                ? {
+                    label: `加粗 ${Number(trial.value).toFixed(2)} mm（原本 ${Number(trial.prev).toFixed(2)} mm）`,
+                    onKeep: () => setTrial(null),
+                    onUndo: () => {
+                      const t = trial;
+                      setTrial(null);
+                      setValues((v) => ({ ...v, [t.key]: t.prev }));
+                    },
+                  }
+                : null
+            }
+          />
           <PrintPanel
             parts={parts}
             analysis={analysed ? analysis : null}
@@ -522,7 +576,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
             </div>
           )}
           {!error && !overBed && notes.length > 0 && (
-            <div className="banner banner-info" role="status">
+            <div className={`banner ${layoutWarnings.length ? 'banner-warn' : 'banner-info'} model-notes`} role="status" data-level={worstLevel(issues) ?? 'info'}>
               {notes.join('；')}
             </div>
           )}

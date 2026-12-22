@@ -1,3 +1,4 @@
+import { layoutNote, type NoteLike } from '@/lib/notes';
 import { defineTemplate, p, type Part } from '@/lib/template';
 
 /** Small seeded generator: the same shape number always gives the same hold. */
@@ -63,7 +64,7 @@ export default defineTemplate({
       .offset(3, 'Round')
       .offset(-1.5, 'Round');
 
-    const notes: string[] = [];
+    const notes: NoteLike[] = [];
     const T = v.thickness;
     let solid = outline.extrude(T);
     let top = outline, topZ = T, made = 1;
@@ -75,7 +76,7 @@ export default defineTemplate({
       topZ += v.layerHeight;
       made++;
     }
-    if (made < v.layers) notes.push(`這個大小只疊得出 ${made} 層：加大岩點，或把「每層內縮」調小`);
+    if (made < v.layers) notes.push({ code: 'hold.layers', level: 'info', field: 'layers', text: `這個大小只疊得出 ${made} 層：加大岩點，或把「每層內縮」調小` });
 
     const tb = top.bounds();
     let holeX = 0, holeY = 0;
@@ -83,7 +84,7 @@ export default defineTemplate({
       // At the highest point of the top terrace that still leaves 1.6 mm round the hole: a key ring hangs it upright.
       let safe = top.offset(-(v.hole / 2 + 1.6), 'Round');
       if (safe.isEmpty()) safe = outline.offset(-(v.hole / 2 + 1.6), 'Round');
-      if (safe.isEmpty()) notes.push('螺絲孔太大，岩點放不下：把孔縮小或把岩點加大');
+      if (safe.isEmpty()) notes.push({ code: 'hold.hole', level: 'error', field: 'hole', text: '螺絲孔太大，岩點放不下：把孔縮小或把岩點加大' });
       else {
         const sb = safe.bounds();
         const slice = safe.intersect(CrossSection.square([1000, 0.4], true).translate([0, sb.max[1] - 0.2]));
@@ -107,11 +108,12 @@ export default defineTemplate({
       const edge = (yy: number) => { const s = top.offset(-0.8, 'Round').intersect(CrossSection.square([1000, 0.2], true).translate([0, yy])); return s.isEmpty() ? null : s.bounds(); };
       const e1 = edge(y - rowH / 2), e2 = edge(y + rowH / 2);
       const x0 = Math.max(rb.min[0], e1?.min[0] ?? rb.min[0], e2?.min[0] ?? rb.min[0]), x1 = Math.min(rb.max[0], e1?.max[0] ?? rb.max[0], e2?.max[0] ?? rb.max[0]);
-      const label = text(v.text, { size: v.fontSize, bold: v.bold, fit: { width: Math.max(4, (x1 - x0) * 0.94), minSize: 3 }, notes });
+      const label = text(v.text, { size: v.fontSize, bold: v.bold, fit: { width: Math.max(4, (x1 - x0) * 0.94), minSize: 3 }, notes, field: 'text' });
       if (!label.isEmpty()) {
         const lb = label.bounds();
         const glyphs = label.translate([(x0 + x1) / 2 - (lb.min[0] + lb.max[0]) / 2, y - (lb.min[1] + lb.max[1]) / 2]);
-        if (glyphs.subtract(top.offset(-0.6, 'Round')).area() > 0.5) notes.push('文字超出最上層：縮小字級、減少層數，或把岩點加大');
+        const n = layoutNote(glyphs.subtract(top).area(), glyphs.subtract(top.offset(-0.6, 'Round')).area(), 'text', '文字', '縮小字級、減少層數，或把岩點加大');
+        if (n) notes.push(n);
         parts.push({ name: '文字', color: v.textColor, object: '岩點', solid: glyphs.extrude(v.textRaise).translate([0, 0, topZ]) });
       }
     }

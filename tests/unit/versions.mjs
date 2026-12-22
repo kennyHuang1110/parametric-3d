@@ -75,10 +75,10 @@ ok('same project: no rows', diffProjects(a, clone()).length === 0);
   ok('sketch outline: counts of points', find(rows, '外框・草圖輪廓')?.before === '1 個輪廓、4 點' && find(rows, '外框・草圖輪廓').after === '1 個輪廓、5 點');
   ok('formula bound', find(rows, '外框・公式 h')?.after === '壁厚*2' && find(rows, '外框・公式 h').before === '（無）');
   ok('colour mode', find(rows, '分色方式')?.after === '依高度換色');
-  ok('print objects and exposed fields', find(rows, '列印物件')?.after === '名牌' && find(rows, '可調欄位')?.after === '姓名');
+  ok('print objects and exposed fields', find(rows, '列印物件')?.after === '名牌' && find(rows, '姓名')?.kind === 'added' && find(rows, '姓名').after === '變數：寬');
   const p3 = structuredClone(p2);
   p3.colors.changes[0].z = 3;
-  ok('change height', diffProjects(p2, p3).length === 1 && find(diffProjects(p2, p3), '換色高度與顏色')?.after.includes('Z 3 起'));
+  ok('change height', diffProjects(p2, p3).length === 1 && find(diffProjects(p2, p3), '第 1 個換色')?.after.includes('要求 Z 3 mm'));
 }
 // A picture is not dumped into the table.
 {
@@ -89,6 +89,62 @@ ok('same project: no rows', diffProjects(a, clone()).length === 0);
   p2.bodies[0].shape.src = 'data:image/png;base64,' + 'A'.repeat(5000);
   const rows = diffProjects(p1, p2);
   ok('picture change is shown as （圖片）, not the data', rows.length === 1 && rows[0].after === '（圖片）', JSON.stringify(rows).slice(0, 120));
+}
+
+// Review 2026-12-22: three changes that used to compare as "no difference".
+{
+  const P = [];
+  const mk = (kind, patch) => { const x = makeBody(kind, P, patch); P.push(x); return x; };
+  const p1 = mk('box', { name: '底板 A' }), t1 = mk('text', { name: '文字 A' }), p2 = mk('box', { name: '底板 B' }), t2 = mk('text', { name: '文字 B' });
+  const base = normalizeProject({ bodies: P, colors: { mode: 'height', base: '#2f3b52', changes: [{ z: 2, color: '#f2c14e' }], layerH: 0.2, firstH: 0.2 } });
+  ok('control: the same project still compares as identical', diffProjects(base, structuredClone(base)).length === 0);
+
+  // 1. Layer height 0.20 → 0.16 moves the real change from 2.00 to 1.96 mm.
+  const b = structuredClone(base);
+  b.colors.layerH = 0.16;
+  const rows = diffProjects(base, b);
+  ok('layer height change is listed', find(rows, '層高')?.before === '0.2 mm' && find(rows, '層高').after === '0.16 mm', JSON.stringify(rows));
+  const ch = find(rows, '第 1 個換色');
+  ok('…with the asked-for and the actual change height on both sides', ch && ch.before.includes('要求 Z 2 mm') && ch.before.includes('實際 Z 2 mm') && ch.after.includes('要求 Z 2 mm') && ch.after.includes('實際 Z 1.96 mm'), JSON.stringify(ch));
+  const { colorBands } = await import('../../lib/studio/colors.ts');
+  ok('the actual height shown is the one the export cuts at', colorBands(b.colors)[0].z1 === 1.96 && colorBands(base.colors)[0].z1 === 2);
+  const f = structuredClone(base);
+  f.colors.firstH = 0.28;
+  ok('first layer change is listed too', find(diffProjects(base, f), '首層高度')?.after === '0.28 mm' && !!find(diffProjects(base, f), '第 1 個換色'));
+  const same = structuredClone(base);
+  same.colors.changes[0].z = 2.04; // snaps to the same layer, but what was asked for changed
+  ok('a different request landing on the same layer still shows (request differs)', find(diffProjects(base, same), '第 1 個換色')?.after.includes('要求 Z 2.04 mm'));
+  const more = structuredClone(base);
+  more.colors.changes.push({ z: 3, color: '#c0392b' });
+  ok('an added change is an added row', find(diffProjects(base, more), '第 2 個換色')?.kind === 'added');
+
+  // 2. A field with the same label re-bound from one text body to the other.
+  const d = structuredClone(base), e = structuredClone(base);
+  d.params = [{ label: '文字', kind: 'text', target: t1.id }];
+  e.params = [{ label: '文字', kind: 'text', target: t2.id }];
+  const pr = diffProjects(normalizeProject(d), normalizeProject(e));
+  ok('re-bound field shows the old and the new body', pr.length === 1 && pr[0].group === '可調欄位' && pr[0].label === '文字' && pr[0].before === '文字：文字 A' && pr[0].after === '文字：文字 B', JSON.stringify(pr));
+  const k = structuredClone(d);
+  k.params = [{ label: '文字', kind: 'font', target: t1.id }];
+  ok('same label and body but another kind shows', diffProjects(normalizeProject(d), normalizeProject(k))[0]?.after === '字型：文字 A');
+  ok('field added / removed', diffProjects(base, normalizeProject(d))[0]?.kind === 'added' && diffProjects(normalizeProject(d), base)[0]?.kind === 'removed');
+
+  // 3. Editing groups, by members.
+  const g = structuredClone(base);
+  g.bodies[0].group = 'g'; g.bodies[1].group = 'g';
+  const gr = diffProjects(base, g);
+  ok('two bodies grouped: one 編輯群組 row naming them', gr.length === 1 && gr[0].group === '編輯群組' && gr[0].kind === 'added' && gr[0].after === '底板 A、文字 A', JSON.stringify(gr));
+  const g2 = structuredClone(g);
+  g2.bodies[0].group = 'zz'; g2.bodies[1].group = 'zz';
+  ok('only the group code changed, same members: no row', diffProjects(g, g2).length === 0, JSON.stringify(diffProjects(g, g2)));
+  const g3 = structuredClone(g);
+  g3.bodies[2].group = 'g';
+  const m3 = diffProjects(g, g3);
+  ok('a member added: changed, before and after members', m3.length === 1 && m3[0].kind === 'changed' && m3[0].before === '底板 A、文字 A' && m3[0].after === '底板 A、文字 A、底板 B', JSON.stringify(m3));
+  ok('group dissolved: removed', diffProjects(g, base)[0]?.kind === 'removed' && diffProjects(g, base)[0].before === '底板 A、文字 A');
+  const o = structuredClone(g);
+  o.objects = [{ id: 'o1', name: '名牌' }]; o.bodies[0].object = 'o1';
+  ok('print objects stay their own rows, apart from editing groups', diffProjects(g, normalizeProject(o)).every((r) => r.group !== '編輯群組') && diffProjects(g, normalizeProject(o)).length >= 1);
 }
 
 // Figures.

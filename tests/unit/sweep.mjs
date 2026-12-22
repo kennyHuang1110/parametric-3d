@@ -62,7 +62,7 @@ ok('all sections sit on v = 0', ['rect', 'round', 'channel', 'tube'].every((p) =
   console.log(`   ring: ${ms.toFixed(0)} ms, ${m.numTri()} triangles, ${ring.length} path points, volume ${m.volume().toFixed(1)} mm³ (torus ${want.toFixed(1)})`);
   ok('case 3 ring: closed, a torus (genus 1)', closedSolid(m) && m.genus() === 1);
   ok('case 3: volume within 1 % of the torus', rel(m.volume(), want) < 0.01, `${m.volume().toFixed(1)} vs ${want.toFixed(1)}`);
-  ok('case 3: builds in well under a second', ms < 1000, `${ms.toFixed(0)} ms`);
+  // Time is printed above for the record, not asserted: it depends on what else the machine is doing.
 }
 
 // ----- problems are located -----

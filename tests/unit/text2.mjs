@@ -23,7 +23,7 @@ ok('left align starts at 0', Math.abs(bbox(layoutText(font, 'Amy', { size: 10, a
 // Missing glyphs.
 ok('missing glyphs listed', missingGlyphs(font, 'A∰b𝔸').join('') === '∰𝔸');
 const miss = layoutText(font, 'A∰', { size: 10 });
-ok('… and noted', miss.notes.some((n) => n.includes('字型沒有這些字') && n.includes('∰')), miss.notes.join());
+ok('… and noted', miss.notes.map((n) => n.text).some((n) => n.includes('字型沒有這些字') && n.includes('∰')), miss.notes.map((n) => n.text).join());
 
 // Shrink to fit: spacing first, then size.
 const long = 'Evangelina Montgomery';
@@ -32,9 +32,9 @@ const fit1 = layoutText(font, long, { size: 8, spacing: 1, fit: { width: w0 - 5,
 ok('a little too wide: spacing gives first, size kept', fit1.size === 8 && fit1.spacing < 1 && fit1.width <= w0 - 5 + 0.01, `size ${fit1.size} spacing ${fit1.spacing.toFixed(2)} w ${fit1.width.toFixed(1)}`);
 const fit2 = layoutText(font, long, { size: 8, spacing: 1, fit: { width: 60, minSize: 4 } });
 ok('much too wide: size shrinks until it fits', fit2.size < 8 && fit2.size >= 4 && fit2.width <= 60.01, `size ${fit2.size.toFixed(2)} w ${fit2.width.toFixed(1)}`);
-ok('… with a note saying what changed', fit2.notes.some((n) => n.includes('字級 8 →')), fit2.notes.join());
+ok('… with a note saying what changed', fit2.notes.map((n) => n.text).some((n) => n.includes('字級 8 →')), fit2.notes.map((n) => n.text).join());
 const fit3 = layoutText(font, long, { size: 8, fit: { width: 20, minSize: 6 } });
-ok('cannot fit: stops at the minimum size and says how much is missing', fit3.size === 6 && fit3.notes.some((n) => /文字放不下.*多 \d+\.\d mm/.test(n)), fit3.notes.join());
+ok('cannot fit: stops at the minimum size and says how much is missing', fit3.size === 6 && fit3.notes.map((n) => n.text).some((n) => /文字放不下.*多 \d+\.\d mm/.test(n)), fit3.notes.map((n) => n.text).join());
 ok('fits already: untouched', layoutText(font, 'Amy', { size: 10, fit: { width: 100 } }).size === 10);
 
 // Arc: every point near the circle, centred on top / bottom, turnable.
@@ -57,16 +57,16 @@ const turned = layoutText(font, 'Hello', { size: 8, arc: { radius: R, side: 'top
 const tr = bbox(turned.contours);
 ok('turn −90°: the arc moves to the right side', tr.x0 > 0 && Math.abs(tr.y0 + tr.y1) < 1.5, JSON.stringify(tr));
 const wrap = layoutText(font, 'A very long line of text indeed', { size: 10, arc: { radius: 10 } });
-ok('longer than the circle: noted', wrap.notes.some((n) => n.includes('圓周')), wrap.notes.join());
+ok('longer than the circle: noted', wrap.notes.map((n) => n.text).some((n) => n.includes('圓周')), wrap.notes.map((n) => n.text).join());
 
 // Bold through manifold: holes filled and pieces merged are noted.
 const notes = [];
 const cs = textToCrossSection(M, font, '口O8', { size: 10, bold: 2, notes });
-ok('heavy bold fills counters → note', notes.some((n) => n.includes('內孔被填掉')), notes.join(' | '));
+ok('heavy bold fills counters → note', notes.some((n) => n.code === 'text.holes-filled' && n.text.includes('內孔被填掉')), notes.map((n) => n.text).join(' | '));
 ok('bold result is a cross-section with area', cs.area() > 0);
 const notes2 = [];
 textToCrossSection(M, font, 'AB', { size: 10, spacing: 0, bold: 1.2, notes: notes2 });
-ok('bold merging neighbours → note', notes2.some((n) => n.includes('黏在一起')), notes2.join(' | '));
+ok('bold merging neighbours → note', notes2.some((n) => n.code === 'text.merged' && n.text.includes('黏在一起')), notes2.map((n) => n.text).join(' | '));
 const notes3 = [];
 const thin = textToCrossSection(M, font, 'Amy', { size: 10, bold: -0.2, notes: notes3 });
 ok('slight thinning keeps the letters', thin.area() > 0 && thin.area() < textToCrossSection(M, font, 'Amy', { size: 10 }).area());

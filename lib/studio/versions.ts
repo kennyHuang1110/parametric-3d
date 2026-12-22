@@ -7,6 +7,7 @@
  */
 import { normalizeProject, SHAPE_LABELS, type Body, type Project } from './types';
 import { SHAPE_SCHEMAS } from './schemas';
+import { layerFrom, snapZ } from './colors';
 
 export interface VersionStats {
   /** Bounding box, mm. */
@@ -87,7 +88,7 @@ export function removeVersion(id: string): Version[] {
 
 export interface DiffRow {
   /** What changed: a variable, a body, the colour plan… */
-  group: '變數' | '物件' | '多色' | '列印物件' | '可調欄位';
+  group: '變數' | '物件' | '多色' | '列印物件' | '可調欄位' | '編輯群組';
   /** Which one, and which field of it. */
   label: string;
   before: string;
@@ -179,15 +180,63 @@ export function diffProjects(a: Project, b: Project): DiffRow[] {
   const ca = a.colors, cb = b.colors;
   const mode = (c: Project['colors']) => (c?.mode === 'height' ? '依高度換色' : '依部件分色');
   if (mode(ca) !== mode(cb)) rows.push({ group: '多色', label: '分色方式', before: mode(ca), after: mode(cb), kind: 'changed' });
-  if (cb?.mode === 'height' || ca?.mode === 'height') {
-    const plan = (c: Project['colors']) => (c?.mode === 'height' ? [`底色 ${c.base}`, ...c.changes.map((x) => `Z ${num(x.z)} 起 ${x.color}`)].join('；') : '');
-    if (ca?.mode === 'height' && cb?.mode === 'height' && plan(ca) !== plan(cb)) rows.push({ group: '多色', label: '換色高度與顏色', before: plan(ca), after: plan(cb), kind: 'changed' });
+  if (ca?.mode === 'height' && cb?.mode === 'height') {
+    // Layer settings decide where a change really lands, so they are part of the comparison.
+    if (ca.firstH !== cb.firstH) rows.push({ group: '多色', label: '首層高度', before: `${num(ca.firstH)} mm`, after: `${num(cb.firstH)} mm`, kind: 'changed' });
+    if (ca.layerH !== cb.layerH) rows.push({ group: '多色', label: '層高', before: `${num(ca.layerH)} mm`, after: `${num(cb.layerH)} mm`, kind: 'changed' });
+    if (ca.base.toLowerCase() !== cb.base.toLowerCase()) rows.push({ group: '多色', label: '底色', before: ca.base, after: cb.base, kind: 'changed' });
+    // Asked-for and actual height (snapped to a layer, the same way the export cuts) of each change.
+    const line = (c: NonNullable<Project['colors']>, i: number) => {
+      const x = c.changes[i];
+      if (!x) return '';
+      const real = snapZ(c, x.z);
+      return `要求 Z ${num(x.z)} mm、實際 Z ${num(real)} mm（第 ${layerFrom(c, x.z)} 層起）、${x.color}`;
+    };
+    for (let i = 0; i < Math.max(ca.changes.length, cb.changes.length); i++) {
+      const before = line(ca, i), after = line(cb, i);
+      if (before === after) continue;
+      rows.push({ group: '多色', label: `第 ${i + 1} 個換色`, before, after, kind: !before ? 'added' : !after ? 'removed' : 'changed' });
+    }
   }
   // Print objects and exposed fields, by name / label.
   const names = (l: { name: string }[] | undefined) => (l ?? []).map((o) => o.name).join('、');
   if (names(a.objects) !== names(b.objects)) rows.push({ group: '列印物件', label: '列印物件', before: names(a.objects) || '（只有預設的一件）', after: names(b.objects) || '（只有預設的一件）', kind: 'changed' });
-  const labels = (l: { label: string }[] | undefined) => (l ?? []).map((o) => o.label).join('、');
-  if (labels(a.params) !== labels(b.params)) rows.push({ group: '可調欄位', label: '可調欄位', before: labels(a.params) || '（無）', after: labels(b.params) || '（無）', kind: 'changed' });
+  // Exposed fields by label: what kind of thing each one changes and which body (or variable) it is bound to.
+  const KIND: Record<string, string> = { var: '變數', text: '文字', font: '字型', color: '顏色', show: '顯示' };
+  const bound = (p: Project, x: NonNullable<Project['params']>[number]) => `${KIND[x.kind] ?? x.kind}：${x.kind === 'var' ? x.target : (p.bodies.find((q) => q.id === x.target)?.name ?? '（找不到物件）')}`;
+  const pa = new Map((a.params ?? []).map((x) => [x.label, x])), pb = new Map((b.params ?? []).map((x) => [x.label, x]));
+  for (const [label, x] of pb) {
+    const old = pa.get(label);
+    if (!old) rows.push({ group: '可調欄位', label, before: '', after: bound(b, x), kind: 'added' });
+    else if (old.kind !== x.kind || old.target !== x.target) rows.push({ group: '可調欄位', label, before: bound(a, old), after: bound(b, x), kind: 'changed' });
+    else if ((old.min ?? null) !== (x.min ?? null) || (old.max ?? null) !== (x.max ?? null)) rows.push({ group: '可調欄位', label: `${label}・範圍`, before: `${old.min ?? '—'} – ${old.max ?? '—'}`, after: `${x.min ?? '—'} – ${x.max ?? '—'}`, kind: 'changed' });
+  }
+  for (const [label, x] of pa) if (!pb.has(label)) rows.push({ group: '可調欄位', label, before: bound(a, x), after: '', kind: 'removed' });
+  const order = (l: Project['params']) => (l ?? []).map((o) => o.label).join('、');
+  if (order(a.params) !== order(b.params) && [...pa.keys()].sort().join() === [...pb.keys()].sort().join()) rows.push({ group: '可調欄位', label: '欄位順序', before: order(a.params), after: order(b.params), kind: 'changed' });
+  // Editing groups by who is in them (the group's own code does not matter). Print objects are a separate thing.
+  const groups = (p: Project) => {
+    const m = new Map<string, string[]>();
+    for (const x of p.bodies) if (x.group) m.set(x.group, [...(m.get(x.group) ?? []), x.id]);
+    return [...m.values()].filter((ids) => ids.length > 1).map((ids) => [...ids].sort());
+  };
+  const ga = groups(a), gb = groups(b);
+  const key = (ids: string[]) => ids.join('|');
+  // In timeline order, so the list reads the way the project does.
+  const namesOf = (p: Project, ids: string[]) => p.bodies.filter((x) => ids.includes(x.id)).map((x) => x.name).join('、');
+  const ka = new Set(ga.map(key)), kb = new Set(gb.map(key));
+  // Groups of `a` that are not in `b` as they were: each is matched with the new group it shares most members with.
+  const gone = ga.filter((g) => !kb.has(key(g)));
+  const used = new Set<string>();
+  for (const ids of gb) {
+    if (ka.has(key(ids))) continue;
+    const from = gone
+      .filter((g) => !used.has(key(g)) && g.some((id) => ids.includes(id)))
+      .sort((x, y) => y.filter((id) => ids.includes(id)).length - x.filter((id) => ids.includes(id)).length)[0];
+    if (from) used.add(key(from));
+    rows.push({ group: '編輯群組', label: '編輯群組成員', before: from ? namesOf(a, from) : '', after: namesOf(b, ids), kind: from ? 'changed' : 'added' });
+  }
+  for (const ids of gone) if (!used.has(key(ids))) rows.push({ group: '編輯群組', label: '編輯群組成員', before: namesOf(a, ids), after: '', kind: 'removed' });
   return rows;
 }
 

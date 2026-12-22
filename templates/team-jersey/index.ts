@@ -1,3 +1,4 @@
+import { layoutNote, type NoteLike } from '@/lib/notes';
 import { defineTemplate, p, type Part } from '@/lib/template';
 
 /**
@@ -55,7 +56,7 @@ export default defineTemplate({
       outline = outline.add(tab).subtract(CrossSection.circle(v.hole / 2, 48).translate([0, cy]));
     }
 
-    const notes: string[] = [];
+    const notes: NoteLike[] = [];
     const T = v.thickness;
     const parts: Part[] = [{ name: '球衣', color: v.jerseyColor, object: '球衣', solid: outline.extrude(T) }];
 
@@ -75,7 +76,7 @@ export default defineTemplate({
     let glyphs = CrossSection.compose([]);
     let y = collarC[1] - collarR - (v.trim ? 1.6 : 0) - 1.6;
     if (v.player.trim()) {
-      const n = text(v.player, { size: v.nameSize, bold: v.bold, fit: { width: W * 0.84, minSize: 3 }, notes });
+      const n = text(v.player, { size: v.nameSize, bold: v.bold, fit: { width: W * 0.84, minSize: 3 }, notes, field: 'player' });
       if (!n.isEmpty()) {
         const nb = n.bounds();
         glyphs = glyphs.add(n.translate([-(nb.min[0] + nb.max[0]) / 2, y - nb.max[1]]));
@@ -83,17 +84,21 @@ export default defineTemplate({
       }
     }
     if (v.number.trim()) {
-      const n = text(v.number, { size: v.numberSize, fit: { width: W * 0.8, minSize: 6 }, notes });
+      const n = text(v.number, { size: v.numberSize, fit: { width: W * 0.8, minSize: 6 }, notes, field: 'number' });
       if (!n.isEmpty()) {
         const nb = n.bounds();
         const h = nb.max[1] - nb.min[1];
         // Centred in what is left of the body.
         const mid = Math.min(y - h / 2, (y + hem + 2) / 2);
         glyphs = glyphs.add(n.translate([-(nb.min[0] + nb.max[0]) / 2, mid - (nb.min[1] + nb.max[1]) / 2]));
-        if (mid - h / 2 < hem + 1.5) notes.push('背號放不下：縮小背號字級，或把球衣加寬');
+        if (mid - h / 2 < hem + 1.5) notes.push({ code: 'layout.margin', level: 'warn', field: 'number', text: '背號太靠近下擺：縮小背號字級，或把球衣加寬' });
       }
     }
-    if (!glyphs.isEmpty() && glyphs.subtract(body.offset(-0.8, 'Round')).area() > 0.5) notes.push('文字超出球衣：縮小字級，或把球衣加寬');
+    if (!glyphs.isEmpty()) {
+      // Beyond the jersey itself is one thing; inside it but within 0.8 mm of the edge another.
+      const n = layoutNote(glyphs.subtract(body).area(), glyphs.subtract(body.offset(-0.8, 'Round')).area(), 'player', '文字', '縮小字級，或把球衣加寬');
+      if (n) notes.push(n);
+    }
     if (!deco.isEmpty() && !glyphs.isEmpty()) deco = deco.subtract(glyphs.offset(0.6, 'Round'));
 
     if (!deco.isEmpty()) parts.push({ name: '滾邊', color: v.textColor, object: '球衣', solid: deco.extrude(v.raise).translate([0, 0, T]) });

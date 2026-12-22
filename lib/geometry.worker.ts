@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { toNote, type Note } from './notes';
 import * as Comlink from 'comlink';
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import opentype, { type Font } from 'opentype.js';
@@ -249,12 +250,12 @@ async function build(templateId: string, input: Values, opts?: { cache?: boolean
   let area = 0;
   let triangles = 0;
   let error: string | null = null;
-  let notes: string[] = [];
+  let issues: Note[] = [];
 
   const created = track(() => {
     try {
       const out = template.build({ v: v as never, M, text, images: decoded, meshes: loadedMeshes });
-      notes = out.notes ?? [];
+      issues = (out.notes ?? []).map(toNote);
       for (const part of out.parts) {
         const status = part.solid.status();
         if (status !== 'NoError') throw new Error(`${part.name} 幾何錯誤：${status}`);
@@ -319,7 +320,8 @@ async function build(templateId: string, input: Values, opts?: { cache?: boolean
     ok: true,
     buildId,
     parts,
-    notes,
+    notes: issues.map((n) => n.text),
+    issues,
     stats: {
       size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
       volume,

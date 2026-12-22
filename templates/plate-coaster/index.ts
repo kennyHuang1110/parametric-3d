@@ -1,3 +1,4 @@
+import type { NoteLike } from '@/lib/notes';
 import { defineTemplate, p } from '@/lib/template';
 
 /**
@@ -52,9 +53,9 @@ export default defineTemplate({
     // The text's centre line sits just inside the rim.
     const textR = R - v.rimWidth - v.fontSize / 2 - 1.5;
     const maxLen = (textR * Math.PI * v.arcSpan) / 180;
-    const notes: string[] = [];
+    const notes: NoteLike[] = [];
     const line = (str: string, side: 'top' | 'bottom') =>
-      text(str, { size: v.fontSize, spacing: v.spacing, bold: v.bold, arc: { radius: textR, side }, fit: { width: maxLen, minSize: 4, minSpacing: 0 }, notes });
+      text(str, { size: v.fontSize, spacing: v.spacing, bold: v.bold, arc: { radius: textR, side }, fit: { width: maxLen, minSize: 4, minSpacing: 0 }, notes, field: side === 'top' ? 'topText' : 'bottomText' });
     let glyphs = CrossSection.compose([]);
     if (v.topText.trim()) glyphs = glyphs.add(line(v.topText, 'top'));
     if (v.bottomText.trim()) glyphs = glyphs.add(line(v.bottomText, 'bottom'));

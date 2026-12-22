@@ -6,6 +6,7 @@
  * away from earlier parts (so parts stay disjoint and keep their own colour);
  * a cut or intersect body applies to every part before it.
  */
+import { noteText, type NoteLike } from '../notes';
 import { pathPoints, profileHalfWidth, profileSection, sweepIssues, sweepSolid } from './sweep';
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import type { RawMesh, TextOptions, Values } from '../template';
@@ -266,7 +267,7 @@ export function shapeSolid(s: Shape, deps: SceneDeps, note?: (msg: string) => vo
       return CrossSection.circle(d / 2, 32).translate([(s.D - d) / 2, 0]).revolve(96).translate([0, 0, d / 2]);
     }
     case 'text': {
-      const notes: string[] = [];
+      const notes: NoteLike[] = [];
       const cs = deps.text(s.text, {
         size: pos(s.size, '字級'),
         font: s.font,
@@ -276,7 +277,7 @@ export function shapeSolid(s: Shape, deps: SceneDeps, note?: (msg: string) => vo
         fit: s.fitW > 0 ? { width: s.fitW, minSize: s.minSize } : undefined,
         notes,
       });
-      for (const n of notes) note?.(n);
+      for (const n of notes) note?.(noteText(n));
       if (cs.isEmpty()) throw new Error('沒有文字');
       return cs.extrude(pos(s.depth, '厚度'));
     }

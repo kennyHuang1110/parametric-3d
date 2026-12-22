@@ -1,3 +1,4 @@
+import { layoutNote, type NoteLike } from '@/lib/notes';
 import { defineTemplate, p, type Part } from '@/lib/template';
 
 /**
@@ -51,16 +52,17 @@ export default defineTemplate({
       outline = outline.add(CrossSection.hull([lug, neck])).subtract(CrossSection.circle(v.hole / 2, 48).translate([-L / 2 - v.hole / 2, 0]));
     }
 
-    const notes: string[] = [];
+    const notes: NoteLike[] = [];
     const inner = leaf.offset(-1.6, 'Round');
     let glyphs = CrossSection.compose([]);
     if (v.text.trim()) {
-      const label = text(v.text, { size: v.fontSize, bold: v.bold, fit: { width: L * 0.56, minSize: 4 }, notes });
+      const label = text(v.text, { size: v.fontSize, bold: v.bold, fit: { width: L * 0.56, minSize: 4 }, notes, field: 'text' });
       if (!label.isEmpty()) {
         const b = label.bounds();
         // On the wide part of the leaf, a little toward the stem.
         glyphs = label.translate([-(b.min[0] + b.max[0]) / 2 - L * 0.06, -(b.min[1] + b.max[1]) / 2]);
-        if (glyphs.subtract(inner).area() > 0.5) notes.push('名字超出葉子：縮小字級，或把葉子加長、加胖');
+        const n = layoutNote(glyphs.subtract(leaf).area(), glyphs.subtract(inner).area(), 'text', '名字', '縮小字級，或把葉子加長、加胖');
+        if (n) notes.push(n);
       }
     }
 

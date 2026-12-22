@@ -1,3 +1,4 @@
+import type { Note } from './notes';
 import type { CrossSection, ManifoldToplevel, SimplePolygon } from 'manifold-3d';
 import type { Font, PathCommand } from 'opentype.js';
 import type { TextOptions } from './template';
@@ -109,7 +110,7 @@ export interface TextLayout {
   /** Size and spacing after shrink-to-fit. */
   size: number;
   spacing: number;
-  notes: string[];
+  notes: Note[];
 }
 
 /**
@@ -119,11 +120,11 @@ export interface TextLayout {
  */
 export function layoutText(font: Font, str: string, opts: TextOptions): TextLayout {
   const text = str.replace(/\s+$/u, '');
-  const notes: string[] = [];
+  const notes: Note[] = [];
   if (!text.trim()) return { contours: [], width: 0, size: opts.size, spacing: opts.spacing ?? 0, notes };
 
   const missing = missingGlyphs(font, text);
-  if (missing.length) notes.push(`字型沒有這些字：${missing.join(' ')}（會留空）`);
+  if (missing.length) notes.push({ code: 'text.missing-glyph', level: 'warn', text: `字型沒有這些字：${missing.join(' ')}（會留空）` });
 
   // Shrink to fit: spacing first, then size.
   let size = opts.size;
@@ -146,10 +147,10 @@ export function layoutText(font: Font, str: string, opts: TextOptions): TextLayo
     const mm = (x: number) => (Math.round(x * 10) / 10).toString();
     const sizeChanged = size !== opts.size;
     const spacingChanged = spacing !== (opts.spacing ?? 0);
-    if (finalW > maxW + 0.01) notes.push(`文字放不下：寬 ${mm(finalW)} mm，比 ${mm(maxW)} mm 多 ${mm(finalW - maxW)} mm（字級已縮到最小 ${mm(size)} mm）`);
+    if (finalW > maxW + 0.01) notes.push({ code: 'text.overflow', level: 'error', text: `文字放不下：寬 ${mm(finalW)} mm，比 ${mm(maxW)} mm 多 ${mm(finalW - maxW)} mm（字級已縮到最小 ${mm(size)} mm）`, data: { width: finalW, room: maxW, over: finalW - maxW, size } });
     else if (sizeChanged || spacingChanged) {
       const what = [sizeChanged ? `字級 ${mm(opts.size)} → ${mm(size)} mm` : '', spacingChanged ? `字距 ${mm(opts.spacing ?? 0)} → ${(Math.round(spacing * 100) / 100).toString()} mm` : ''].filter(Boolean);
-      notes.push(`為了放進 ${mm(maxW)} mm，${what.join('、')}`);
+      notes.push({ code: 'text.shrunk', level: 'info', text: `為了放進 ${mm(maxW)} mm，${what.join('、')}`, data: { room: maxW, size, spacing } });
     }
   }
 
@@ -171,7 +172,7 @@ export function layoutText(font: Font, str: string, opts: TextOptions): TextLayo
   // circle and turned to follow it. The text is centred on the top (or bottom).
   const R = opts.arc.radius;
   const side = opts.arc.side ?? 'bottom';
-  if (width > 2 * Math.PI * R) notes.push(`文字比整個圓周（${(2 * Math.PI * R).toFixed(0)} mm）還長，會自己繞過去重疊`);
+  if (width > 2 * Math.PI * R) notes.push({ code: 'text.wraps', level: 'error', text: `文字比整個圓周（${(2 * Math.PI * R).toFixed(0)} mm）還長，會自己繞過去重疊`, data: { width, room: 2 * Math.PI * R } });
   const turn = ((opts.arc.turn ?? 0) * Math.PI) / 180;
   const contours: SimplePolygon[] = [];
   const place = (glyph: GlyphLike, gx: number) => {
@@ -211,7 +212,9 @@ export function layoutText(font: Font, str: string, opts: TextOptions): TextLayo
 export function textToCrossSection(M: ManifoldToplevel, font: Font, str: string, opts: TextOptions): CrossSection {
   const { CrossSection } = M;
   const lay = layoutText(font, str, opts);
-  opts.notes?.push(...lay.notes);
+  // Each remark says which field it is about, when the caller named one.
+  const say = (n: Note) => opts.notes?.push(opts.field ? { ...n, field: opts.field } : n);
+  lay.notes.forEach(say);
   if (lay.contours.length === 0) return CrossSection.compose([]);
 
   // Glyph outlines overlap (CJK strokes especially); NonZero merges them and
@@ -222,11 +225,13 @@ export function textToCrossSection(M: ManifoldToplevel, font: Font, str: string,
     const before = shapeCounts(section);
     section = section.offset(bold, 'Round', 2, 16);
     const after = shapeCounts(section);
-    if (opts.notes) {
-      if (bold > 0 && after.holes < before.holes) opts.notes.push(`加粗後有 ${before.holes - after.holes} 個字的內孔被填掉了（口、O、8 這類）；減少加粗或放大字級`);
-      if (bold > 0 && after.pieces < before.pieces) opts.notes.push(`加粗後有筆畫或相鄰的字黏在一起（${before.pieces} 塊變 ${after.pieces} 塊）；減少加粗或加大字距`);
-      if (bold < 0 && after.pieces > before.pieces) opts.notes.push(`變細後有筆畫斷開（${before.pieces} 塊變 ${after.pieces} 塊）`);
-    }
+    if (bold > 0 && after.holes < before.holes)
+      say({ code: 'text.holes-filled', level: 'warn', text: `加粗後有 ${before.holes - after.holes} 個字的內孔被填掉了（口、O、8 這類）；減少加粗或放大字級`, data: { before: before.holes, after: after.holes, bold } });
+    // Fewer pieces may be strokes of one character touching (harmless) or neighbours fused (hard to read): a warning, not a failure.
+    if (bold > 0 && after.pieces < before.pieces)
+      say({ code: 'text.merged', level: 'warn', text: `加粗後有筆畫或相鄰的字黏在一起（${before.pieces} 塊變 ${after.pieces} 塊）；減少加粗或加大字距`, data: { before: before.pieces, after: after.pieces, bold } });
+    if (bold < 0 && after.pieces > before.pieces)
+      say({ code: 'text.broken', level: 'warn', text: `變細後有筆畫斷開（${before.pieces} 塊變 ${after.pieces} 塊）`, data: { before: before.pieces, after: after.pieces, bold } });
   }
   return section;
 }

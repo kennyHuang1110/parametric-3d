@@ -1,3 +1,4 @@
+import type { Note } from './notes';
 import type { CheckOptions, PartAnalysis } from './analysis';
 import type { Issue } from './issues';
 import type { Values } from './template';
@@ -37,7 +38,7 @@ export interface BuildStats {
 }
 
 export type BuildResult =
-  | { ok: true; buildId: number; parts: MeshPart[]; stats: BuildStats; notes: string[] }
+  | { ok: true; buildId: number; parts: MeshPart[]; stats: BuildStats; notes: string[]; /** The same remarks with code, level and field (lib/notes.ts). */ issues: Note[] }
   | { ok: false; error: string };
 
 export interface AnalysisResult {

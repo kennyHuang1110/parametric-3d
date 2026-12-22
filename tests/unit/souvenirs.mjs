@@ -63,9 +63,9 @@ const names = (r) => r.parts.map((p) => p.name).join();
   ok('leaf: no ring → exactly the leaf length, no hole', fine(noHole) && Math.abs(noHole.size[0] - 70) < 0.05 && noHole.body.genus() === 0, noHole.probs.join('; '));
   ok('leaf: no veins / no name variants', names(build(t, { veins: false })) === '葉片,文字' && names(build(t, { text: '' })) === '葉片,葉脈' && names(build(t, { text: ' ', veins: false })) === '葉片');
   const long = build(t, { text: 'A VERY LONG NAME' });
-  ok('leaf: a long name shrinks into the leaf without a warning', fine(long) && long.notes.length === 0, long.notes.join('; ') + long.probs.join('; '));
+  ok('leaf: a long name shrinks into the leaf without a warning', fine(long) && long.notes.length === 0, long.notes.map((n) => n.text ?? n).join('; ') + long.probs.join('; '));
   const slim = build(t, { text: '大字', fontSize: 16, widthRatio: 35, length: 40 });
-  ok('leaf: a name too tall for a thin leaf is reported', slim.notes.some((n) => n.includes('超出葉子')), slim.notes.join('; '));
+  ok('leaf: a name too tall for a thin leaf is reported', slim.notes.some((n) => ['layout.outside', 'layout.margin'].includes(n.code)), slim.notes.map((n) => n.text ?? n).join('; '));
   ok('leaf: sizes at both ends of the range build clean', fine(build(t, { length: 40, widthRatio: 35 })) && fine(build(t, { length: 120, widthRatio: 75, hole: 8 })));
 }
 // ---------- climbing hold ----------
@@ -75,16 +75,16 @@ const names = (r) => r.parts.map((p) => p.name).join();
   ok('hold: default builds clean', fine(d) && names(d) === '岩點,文字', d.probs.join('; '));
   ok('hold: longest side is the size; three layers tall plus the text', Math.abs(Math.max(d.size[0], d.size[1]) - 50) < 0.6 && Math.abs(d.size[2] - (2.4 + 2 * 1.2 + 1)) < 1e-6, d.size.map((x) => x.toFixed(2)).join(' × '));
   ok('hold: bolt hole goes through all layers', d.body.genus() === 1);
-  ok('hold: no notes at the defaults', d.notes.length === 0, d.notes.join('; '));
+  ok('hold: no notes at the defaults', d.notes.length === 0, d.notes.map((n) => n.text ?? n).join('; '));
   const again = build(t), other = build(t, { seed: 8 });
   ok('hold: the same number gives the same shape, another number a different one', Math.abs(again.body.volume() - d.body.volume()) < 1e-9 && Math.abs(other.body.volume() - d.body.volume()) > 1);
   let bad = [];
-  for (let seed = 1; seed <= 40; seed++) { const r = build(t, { seed, bumpy: 30 }); const wall = r.body.intersect(r.body.translate([0, 0, 0])).volume() > 0 && r.body.genus() === 1; if (!wall || r.notes.some((n) => n.includes('螺絲孔')) || (!fine(r) && !r.notes.some((n) => n.includes('文字超出')))) bad.push(`${seed}: ${r.probs.concat(r.notes).join('; ')}`); }
+  for (let seed = 1; seed <= 40; seed++) { const r = build(t, { seed, bumpy: 30 }); const wall = r.body.intersect(r.body.translate([0, 0, 0])).volume() > 0 && r.body.genus() === 1; if (!wall || r.notes.some((n) => String(n.code).startsWith('hold.hole')) || (!fine(r) && !r.notes.some((n) => String(n.code).startsWith('layout.')))) bad.push(`${seed}: ${r.probs.concat(r.notes).join('; ')}`); }
   ok('hold: shapes 1–40 at the most irregular setting all build clean with a safe hole', bad.length === 0, bad.slice(0, 3).join(' | '));
   const flat = build(t, { layers: 1 });
   ok('hold: one layer is a flat piece', fine(flat) && Math.abs(flat.size[2] - 3.4) < 1e-6);
   const tiny = build(t, { size: 30, layers: 5, step: 6 });
-  ok('hold: more layers than fit says how many were made', (fine(tiny) || tiny.notes.some((n) => n.includes('文字超出'))) && tiny.notes.some((n) => /只疊得出 \d 層/.test(n)), tiny.notes.join('; '));
+  ok('hold: more layers than fit says how many were made', (fine(tiny) || tiny.notes.some((n) => String(n.code).startsWith('layout.'))) && tiny.notes.some((n) => n.code === 'hold.layers'), tiny.notes.map((n) => n.text ?? n).join('; '));
   ok('hold: round (0 %) and no hole', fine(build(t, { bumpy: 0, hole: 0 })) && build(t, { bumpy: 0, hole: 0 }).body.genus() === 0);
 }
 // ---------- team jersey ----------
@@ -94,7 +94,7 @@ const names = (r) => r.parts.map((p) => p.name).join();
   ok('jersey: default builds clean', fine(d) && names(d) === '球衣,滾邊,文字', d.probs.join('; '));
   ok('jersey: about 1.5 × the body width across the sleeves', d.size[0] > 44 * 1.45 && d.size[0] < 44 * 1.55 && Math.abs(d.size[2] - 3.4) < 1e-6, d.size.map((x) => x.toFixed(2)).join(' × '));
   ok('jersey: ring hole in the collar tab', d.body.genus() === 1);
-  ok('jersey: no notes at the defaults', d.notes.length === 0, d.notes.join('; '));
+  ok('jersey: no notes at the defaults', d.notes.length === 0, d.notes.map((n) => n.text ?? n).join('; '));
   ok('jersey: trim is the collar and both sleeve ends (three pieces)', d.parts[1].solid.decompose().length === 3 && (() => { const b = d.parts[1].solid.boundingBox(); return b.max[0] > 28 && b.min[0] < -28; })(), String(d.parts[1].solid.decompose().length));
   ok('jersey: trim keeps clear of the text', d.parts[1].solid.intersect(d.parts[2].solid).volume() === 0);
   const team = [['AMY', '7'], ['BEN', '23'], ['陳小明', '100'], ['ALEXANDRIA', '8']];
@@ -114,9 +114,9 @@ const names = (r) => r.parts.map((p) => p.name).join();
   ok('medal: at least 2.5 mm of material above the slot', (() => { const b = d.body.boundingBox(); return b.max[1] - (30 + 0.5 + 3.2) >= 2.5; })());
   const plain = build(t, { slot: false, rimHeight: 0, ring: false });
   ok('medal: no slot, no rim, no ring → a plain disc', fine(plain) && Math.abs(plain.size[1] - 60) < 0.05 && plain.body.genus() === 0 && Math.abs(plain.size[2] - 4) < 1e-6);
-  ok('medal: no notes at the defaults', d.notes.length === 0, d.notes.join('; '));
+  ok('medal: no notes at the defaults', d.notes.length === 0, d.notes.map((n) => n.text ?? n).join('; '));
   const wide = build(t, { centerText: '第一名' });
-  ok('medal: a three-character rank shrinks to fit', fine(wide) && !wide.notes.some((n) => n.includes('放不下：縮小中間字級')), wide.notes.join('; '));
+  ok('medal: a three-character rank shrinks to fit', fine(wide) && !wide.notes.some((n) => n.level === 'error'), wide.notes.map((n) => n.text ?? n).join('; '));
   ok('medal: too small a diameter is refused with a reason', String(build(t, { diameter: 40, fontSize: 12, rimWidth: 8 }).invalid).includes('直徑太小'));
   ok('medal: a ribbon wider than the medal is refused', String(build(t, { diameter: 40, slotWidth: 40 }).invalid).includes('掛帶'));
   ok('medal: sizes at both ends', fine(build(t, { diameter: 40, slotWidth: 10 })) && fine(build(t, { diameter: 100, slotWidth: 40 })));

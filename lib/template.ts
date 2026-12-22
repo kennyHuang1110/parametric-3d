@@ -1,3 +1,4 @@
+import type { NoteLike } from './notes';
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import type { GrayImage } from './image';
 
@@ -121,8 +122,10 @@ export interface TextOptions {
   arc?: { radius: number; side?: 'top' | 'bottom'; turn?: number };
   /** Shrink to fit a width (mm): spacing down to minSpacing first, then size down to minSize. */
   fit?: { width: number; minSize?: number; minSpacing?: number };
-  /** If given, layout remarks are pushed here: missing glyphs, what shrink-to-fit did, what bold merged. */
-  notes?: string[];
+  /** If given, layout remarks are pushed here: missing glyphs, what shrink-to-fit did, what bold merged (structured, see lib/notes.ts). */
+  notes?: NoteLike[];
+  /** The param this text comes from: attached to its remarks so the editor can go to the field. */
+  field?: string;
 }
 
 export interface BuildContext<S extends ParamSchema> {
@@ -170,7 +173,7 @@ export interface Template<S extends ParamSchema = ParamSchema> {
   validate?: (v: ValuesOf<S>) => true | string;
   /** Must be pure: same values → same geometry. */
   /** notes: short remarks shown above the preview (e.g. "the model was rebuilt"). */
-  build: (ctx: BuildContext<S>) => { parts: Part[]; notes?: string[] };
+  build: (ctx: BuildContext<S>) => { parts: Part[]; notes?: NoteLike[] };
 }
 
 export function defineTemplate<S extends ParamSchema>(t: Template<S>): Template<S> {

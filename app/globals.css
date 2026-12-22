@@ -770,3 +770,18 @@ details.studio-add[open] > summary { margin-bottom: 8px; }
 .versions-diff tr[data-kind='added'] td:last-child { color: #35c98b; }
 .versions-diff tr[data-kind='removed'] td:nth-child(2) { color: var(--error); }
 .versions-same { color: var(--muted); }
+
+/* ---------- Layout remarks in the check list, batch verdicts (review 2026-12-22) ---------- */
+.layout-notes { margin: 0 0 14px; }
+.layout-notes ul { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; }
+.layout-notes li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.layout-notes li .check-icon { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--panel-2); color: var(--muted); }
+.layout-notes li[data-level='warn'] .check-icon { background: rgba(240, 185, 74, 0.2); color: var(--warn); }
+.layout-notes li[data-level='error'] .check-icon { background: rgba(255, 107, 107, 0.2); color: var(--error); }
+.layout-notes li button { text-align: left; color: var(--text); text-decoration: none; padding: 0; }
+.layout-notes li button:not(:disabled):hover { text-decoration: underline; }
+.layout-notes li button strong { margin-right: 6px; }
+.layout-trial { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; font-size: 13px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.batch-warn { font-size: 13px; }
+.batch-results li[data-included='no'] strong { text-decoration: line-through; color: var(--muted); }

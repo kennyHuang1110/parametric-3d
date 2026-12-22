@@ -1,3 +1,4 @@
+import { layoutNote, type NoteLike } from '@/lib/notes';
 import { defineTemplate, p, type Part } from '@/lib/template';
 
 /**
@@ -57,10 +58,10 @@ export default defineTemplate({
     let medal = outline.extrude(T);
     if (v.rimHeight > 0) medal = medal.add(ring(R, R - v.rimWidth).extrude(v.rimHeight).translate([0, 0, T]));
 
-    const notes: string[] = [];
+    const notes: NoteLike[] = [];
     const textR = R - v.rimWidth - v.fontSize / 2 - 1.4;
     const maxLen = (textR * Math.PI * 150) / 180;
-    const arc = (str: string, side: 'top' | 'bottom') => text(str, { size: v.fontSize, spacing: 0.8, bold: v.bold, arc: { radius: textR, side }, fit: { width: maxLen, minSize: 3, minSpacing: 0 }, notes });
+    const arc = (str: string, side: 'top' | 'bottom') => text(str, { size: v.fontSize, spacing: 0.8, bold: v.bold, arc: { radius: textR, side }, fit: { width: maxLen, minSize: 3, minSpacing: 0 }, notes, field: side === 'top' ? 'topText' : 'bottomText' });
     let glyphs = CrossSection.compose([]);
     if (v.topText.trim()) glyphs = glyphs.add(arc(v.topText, 'top'));
     if (v.bottomText.trim()) glyphs = glyphs.add(arc(v.bottomText, 'bottom'));
@@ -68,11 +69,12 @@ export default defineTemplate({
     if (v.ring) glyphs = glyphs.add(ring(innerR, innerR - 1));
     if (v.centerText.trim()) {
       const room = innerR - (v.ring ? 1 : 0) - 1.5;
-      const c = text(v.centerText, { size: v.centerSize, fit: { width: room * 1.7, minSize: 5 }, notes });
+      const c = text(v.centerText, { size: v.centerSize, fit: { width: room * 1.7, minSize: 5 }, notes, field: 'centerText' });
       if (!c.isEmpty()) {
         const b = c.bounds();
         const placed = c.translate([-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2]);
-        if (placed.subtract(CrossSection.circle(room, 96)).area() > 0.5) notes.push('中間文字放不下：縮小中間字級，或把獎牌加大');
+        const n = layoutNote(placed.subtract(CrossSection.circle(R - v.rimWidth, 96)).area(), placed.subtract(CrossSection.circle(room, 96)).area(), 'centerText', '中間文字', '縮小中間字級，或把獎牌加大');
+        if (n) notes.push(n);
         glyphs = glyphs.add(placed);
       }
     }
