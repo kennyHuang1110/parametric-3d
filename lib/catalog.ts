@@ -25,6 +25,10 @@ export interface CatalogEntry {
 export const CATALOG: Record<string, CatalogEntry> = {
   'name-tag': { category: 'names', use: '書包吊牌、鑰匙圈、寵物名牌', keywords: ['鑰匙圈', '吊牌', '名字', '雙色', 'keychain', 'tag'] },
   'plate-coaster': { category: 'names', use: '健身房風格的杯墊或紀念牌', keywords: ['杯墊', '槓片', '圓牌', '健身', 'coaster'] },
+  'leaf-keyring': { category: 'names', use: '葉子造型的名字鑰匙圈、露營吊牌', keywords: ['鑰匙圈', '葉子', '森林', '露營', '吊牌', 'leaf'] },
+  'climbing-hold': { category: 'names', use: '岩館、攀岩夥伴的岩點鑰匙圈', keywords: ['鑰匙圈', '攀岩', '岩點', '抱石', 'climbing'] },
+  'team-jersey': { category: 'names', use: '球隊每人一個的球衣吊牌，名字加背號', keywords: ['鑰匙圈', '球隊', '球衣', '背號', '紀念品', '吊牌', 'jersey'] },
+  'sports-medal': { category: 'names', use: '路跑、運動會、社團比賽的獎牌', keywords: ['獎牌', '名次', '比賽', '路跑', '紀念', 'medal'] },
   'desk-nameplate': { category: 'names', use: '辦公桌、會議桌上的姓名牌', keywords: ['名牌', '立牌', '職稱', '桌牌'] },
   'figure-gift-box': { category: 'gifts', use: '把小人裝起來送人的禮盒', keywords: ['禮物', '盒子', '抽屜', 'gift'] },
   'hide-figure': { category: 'gifts', use: '藏在家裡角落的小公仔', keywords: ['公仔', '小人', '擺飾', 'figure'] },

@@ -335,7 +335,7 @@ Preset 名稱就是檔名：最多 60 字，不能有 `\ / : * ? " < > | %`，�
 | 32 | 多色：依部件分色、依高度換色（對齊列印層、建議高度、預覽分段與換色線、層號表、匯出時按高度切成部件）；部件重疊檢查 | 完成 |
 | 33 | 專案檔可攜：存檔時打包匯入的模型檔（base64，依 SHA-256 驗證），開啟時先還原到 IndexedDB；乾淨瀏覽器實測改姓名、換浮雕圖後分件一致 | 完成 |
 | 34 | 自由設計批次客製：CSV 設定變數（數字或公式）、文字物件、檔名；先逐列建模檢查（公式錯誤、文字超出、成型範圍），再打包；文字超出檢查也加進時間軸 | 完成 |
-| 35 | 測試進 repo（`tests/unit` 51 套、`tests/e2e` 49 套，node 直接載入 .ts）；印表機選擇在模板頁與自由設計共用（`lib/printers.ts`，localStorage `p3d:printer`，找不到時提示並用預設）；開發規劃見 `docs/ROADMAP.md` | 完成 |
+| 35 | 測試進 repo（`tests/unit` 52 套、`tests/e2e` 50 套，node 直接載入 .ts）；印表機選擇在模板頁與自由設計共用（`lib/printers.ts`，localStorage `p3d:printer`，找不到時提示並用預設）；開發規劃見 `docs/ROADMAP.md` | 完成 |
 | 36 | 匯出閘門（`lib/studio/export-gate.ts`）：自由設計的匯出按鈕和批次客製用同一條規則——計算中（含排隊中的新版本）、建模失敗、只預覽到某步、公式錯誤、某一步出錯、模型是空的都擋下並說明原因；步驟提醒與超出成型範圍只提示。建模佇列回報「後面還有新請求」，舊結果不再被當成已完成 | 完成 |
 | 37 | 列印物件（`lib/studio/objects.ts`）：專案多一個 `objects: {id, name}[]`，每個「加上」的物件可以指定屬於哪一件（側欄「列印物件」，新建、改名、移回預設；沒人用的自動移除）。Worker 給每個部件 `object`（鍵，帶 id）和 `objectName`，3MF 一件一個 build item（同名也分開），依高度換色先分件再切段，成型範圍逐件檢查並列出超出的件，時間軸顯示件名標籤。舊專案沒有 `objects` 時全部在預設的「模型」裡 | 完成 |
 | 38 | 批次欄位防錯：`batchColumns` 回報衝突（文字物件和變數同名、兩個文字物件同名、名稱和檔名欄位撞名），批次視窗列出並停用範本與檢查，`parseStudioBatch` 拒絕，不再默默略過 | 完成 |
@@ -354,6 +354,7 @@ Preset 名稱就是檔名：最多 60 字，不能有 `\ / : * ? " < > | %`，�
 | 51 | UI-08 展示模式：`lib/showcase.ts`（背景 6 種含透明、燈光 4 組以模型座標定義、材質外觀 4 種只改 roughness／metalness；`normalizeShowcase`、`lookOf`，沒有設定時就是編輯外觀；`pictureName`）、`components/Showcase.tsx`（`SceneLook` 兩個預覽共用的背景與燈光、`FinishContext` 傳材質外觀、`ShowcaseBar`、`downloadPicture` 把畫布存成 PNG）。展示時不畫格線（可開）、問題標示、尺寸與選取外框、控制器、挖除物件的殘影、剖面框、換色線；自由設計的編輯快捷鍵停用、點預覽不改選取。外觀存 `p3d:ui` 的 `showcase`，模式本身不記。不經過幾何與專案資料，匯出不受影響。驗收見 `tests/e2e/showcase.mjs`（展示前、中、後的 3MF 完全相同） | 完成 |
 | 52 | 第七階段 照片收納槽：`lib/photo-trace.ts`（純函式：四點 `homography`、`rectify` 以雙線性取樣拉正成 4 px/mm 俯視圖並依標記邊長判斷橫直、`findSheet` 以 Otsu 門檻找最大亮區並取四個方向的極點當紙角、`traceTool` 取紙面最大深色連通區的外輪廓並以 RDP 化簡到 160 點內、`fitBin` 依外形＋間隙＋邊距算格數與高度）、`components/studio/PhotoPocketDialog.tsx`（選照片、拖曳或鍵盤調四角、門檻、間隙／深度／手指槽）。產出三個可編輯物件：實心 Gridfinity 盒（模板新增 `solid`）、工具槽（草圖挖除，草圖新增 `grow` 外擴，`CrossSection.offset`）、手指槽。未做：自動校正鏡頭變形、多個工具一次排版、抽屜配置、薄框試印模板。驗收見 `tests/unit/phototrace.mjs`、`tests/e2e/photopocket.mjs`；真實照片與實物取放待人工驗證 | 完成，待實際列印 |
 | 53 | 第八階段 掃掠與版本：`lib/studio/sweep.ts`（草圖 `mode: 'sweep'`：`pathPoints` 把輪廓攤成路徑，開放時去掉收尾那條邊；每段是截面沿該段擠出、兩端多伸一點再用轉角平分面 `trimByPlane` 切成斜接，相鄰段重疊 0.004 mm 後聯集，任何截面都得到封閉實體；`sweepIssues` 找路徑自交與轉彎半徑小於截面半寬的位置，寫成該步的提醒）。截面：長方形、圓、U 形槽、圓管。三個案例（`tests/unit/sweep.mjs`）：理線槽 1,268 面約 30–60 ms、邊框 124 面約 5 ms、圓環 18,998 面約 200 ms，皆封閉，體積與「截面積 × 路徑長」差 1% 內。`lib/studio/versions.ts`（localStorage `p3d:versions` 最多 20 個快照含當時數據；`diffProjects` 以物件 id、變數名比對並用欄位的中文標籤列出差異；`diffStats`）、`components/studio/VersionsDialog.tsx`（記下、比較、開啟為一步復原、另存為我的設計）。未做：多截面放樣、圓柱包字、以另一個草圖當截面、非平面路徑。驗收見 `tests/unit/sweep.mjs`、`tests/unit/versions.mjs`、`tests/e2e/phase8.mjs` | 完成 |
+| 54 | 紀念品模板第一批（ROADMAP 第 5 節）：`leaf-keyring`（葉形輪廓由半寬函式取樣；葉脈與葉片內縮取交集、減去名字外擴的範圍，再做一次開運算去掉碎片）、`climbing-hold`（以種子產生 2–5 次諧波的不規則輪廓並雙向圓化；逐層 `offset` 內縮疊層；孔放在最上層內縮「半徑＋1.6 mm」後的最高點；文字依所在那一排的實際寬度縮放）、`team-jersey`（球衣多邊形、領口挖弧、領口與袖口滾邊、名字與背號依墨跡範圍排版；名字的參數鍵是 `player`，避開批次 CSV 的 `name` 檔名欄）、`sports-medal`（外圈、上下弧形字、內圈線、中間字限寬、掛帶孔）。模板庫共 22 個；四個都歸在「名牌文字」。驗收見 `tests/unit/souvenirs.mjs`（各變化皆封閉、同件部件不重疊、凸起的部分底下都有本體；岩點編號 1–40 在最不規則時孔位都安全）、`tests/e2e/souvenirs.mjs`（預設無列印提醒、3MF 一件多部件、CSV 產生整隊）。未做：獎牌 Logo 圖片 | 完成，待實際列印 |
 
 ## 風險
 
