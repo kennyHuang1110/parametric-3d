@@ -102,8 +102,13 @@ const before = stamps();
 await page.select('.modal select', '3mf');
 await page.evaluate(() => { const bs = [...document.querySelectorAll('.modal button:not(.secondary):not(.link)')].filter((x) => !x.disabled); bs[bs.length - 1].click(); });
 const zip = await newFile('.zip', before);
-const files = zip ? Object.keys(unzipSync(new Uint8Array(fs.readFileSync(path.join(dl, zip))))) : [];
-ok('jersey: three players from a CSV come out as three files named after them', files.filter((f) => /\.(3mf|stl)$/.test(f)).length === 3 && ['amy-7', 'ben-23', 'chen-100'].every((n) => files.some((f) => f.includes(n))), files.join());
+const unz = zip ? unzipSync(new Uint8Array(fs.readFileSync(path.join(dl, zip)))) : {};
+const files = Object.keys(unz);
+const report = unz['batch-report.csv'] ? strFromU8(unz['batch-report.csv']) : '';
+// Since the 2026-12-22 review a row with a warning is packed only when asked for. At the default bold a
+// Chinese name's strokes touch (text.merged), so that row is reported as a warning and left out.
+ok('jersey: a team from a CSV: clean rows are packed under their file names', ['amy-7.3mf', 'ben-23.3mf'].every((n) => files.includes(n)), files.join());
+ok('jersey: the Chinese name is reported as a warning with its reason, and not packed by default', !files.includes('chen-100.3mf') && /4,chen-100,warn,no,/.test(report) && report.includes('黏在一起'), report.split('\n').slice(1).join(' | ').slice(0, 300));
 
 // ----- library -----
 await page.goto(base + '/', { waitUntil: 'networkidle0' });
