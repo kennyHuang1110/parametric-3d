@@ -54,6 +54,20 @@ const w14 = row('WWWWWWWWWWWWWW');
 ok('fourteen W: overflow error; inside the jersey but in the margin is a separate warning', w14.verdict.status === 'error' && w14.notes.some((n) => n.code === 'text.overflow' && Math.abs(n.data.over - 13.2) < 0.2) && w14.notes.some((n) => n.code === 'layout.margin' && n.level === 'warn') && !w14.notes.some((n) => n.code === 'layout.outside'), codes(w14.notes));
 ok('remarks name the field they are about', r4.notes.every((n) => n.field === 'player'));
 ok('a lighter bold clears the merged warning on the long English name', row('RIVER RUNNERS', { bold: 0 }).verdict.status === 'ok');
+// Strokes of one character touching is not neighbours fused (follow-up to the review).
+const team = ['王小明', '林大同'].map((n) => row(n, { width: 44, number: '100' }));
+ok('ordinary Chinese names at the default bold: strokes joined inside characters is information → ok', team.every((r) => r.verdict.status === 'ok' && codes(r.notes) === 'text.strokes-joined:info'), team.map((r) => codes(r.notes)).join(' | '));
+ok('…and says so in words', team[0].notes[0].text.includes('同一個字裡有筆畫相連') && team[0].notes[0].text.includes('字與字之間沒有黏住'));
+const filled = row('陳小明', { width: 44, number: '100' });
+ok('a counter filled by the bold is still a warning', filled.verdict.status === 'warn' && filled.notes.some((n) => n.code === 'text.holes-filled'), codes(filled.notes));
+const pairs = [];
+text('AB', { size: 10, spacing: 0, bold: 1.2, notes: pairs });
+ok('neighbours fused names which characters', pairs.some((n) => n.code === 'text.merged' && n.text.includes('第 1、2 個字') && n.data.pairs === 1), JSON.stringify(pairs.map((n) => n.text)));
+const { fusedNeighbours } = await import('../../lib/text.ts');
+const lay = layoutText(font, 'A B', { size: 10 });
+ok('layout gives outlines per character (spaces have none), the same polygons as the whole line', lay.glyphs.length === 2 && lay.glyphs.flat().length === lay.contours.length && Math.abs(lay.glyphs.flat().flat().reduce((s, p) => s + p[0], 0) - lay.contours.flat().reduce((s, p) => s + p[0], 0)) < 1e-6);
+ok('far apart: no fused pair even with a heavy bold; arcs give per-character outlines too', fusedNeighbours(M, layoutText(font, 'A B', { size: 10, spacing: 8 }).glyphs, 1).length === 0 && layoutText(font, 'ABC', { size: 6, arc: { radius: 20, side: 'top' } }).glyphs.length === 3);
+
 // The leaf with sixteen W (the other case in the review).
 const leaf = (await import('../../templates/leaf-keyring/index.ts')).default;
 const lo = leaf.build({ v: { ...defaultValues(leaf.params), text: 'WWWWWWWWWWWWWWWW' }, M, text, images: {}, meshes: {} });

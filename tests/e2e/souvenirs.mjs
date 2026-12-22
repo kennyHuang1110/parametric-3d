@@ -96,7 +96,7 @@ await page.goto(`${base}/t/team-jersey`, { waitUntil: 'networkidle0' });
 await page.waitForSelector('#param-player'); await settle();
 await page.evaluate(() => [...document.querySelectorAll('.topbar .more-items button')].find((b) => b.innerText.trim() === '批次匯出…').click());
 await page.waitForSelector('.modal textarea');
-await page.$eval('.modal textarea', (e, v) => { const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(e, v); e.dispatchEvent(new Event('input', { bubbles: true })); }, ['name,player,number', 'amy-7,AMY,7', 'ben-23,BEN,23', 'chen-100,陳小明,100'].join('\n'));
+await page.$eval('.modal textarea', (e, v) => { const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(e, v); e.dispatchEvent(new Event('input', { bubbles: true })); }, ['name,player,number', 'amy-7,AMY,7', 'ben-23,BEN,23', 'wang-100,王小明,100'].join('\n'));
 await sleep(400);
 const before = stamps();
 await page.select('.modal select', '3mf');
@@ -105,10 +105,10 @@ const zip = await newFile('.zip', before);
 const unz = zip ? unzipSync(new Uint8Array(fs.readFileSync(path.join(dl, zip)))) : {};
 const files = Object.keys(unz);
 const report = unz['batch-report.csv'] ? strFromU8(unz['batch-report.csv']) : '';
-// Since the 2026-12-22 review a row with a warning is packed only when asked for. At the default bold a
-// Chinese name's strokes touch (text.merged), so that row is reported as a warning and left out.
-ok('jersey: a team from a CSV: clean rows are packed under their file names', ['amy-7.3mf', 'ben-23.3mf'].every((n) => files.includes(n)), files.join());
-ok('jersey: the Chinese name is reported as a warning with its reason, and not packed by default', !files.includes('chen-100.3mf') && /4,chen-100,warn,no,/.test(report) && report.includes('黏在一起'), report.split('\n').slice(1).join(' | ').slice(0, 300));
+// Strokes touching inside a character (common in Chinese names at the default bold) is information, not a
+// warning, so the whole team is packed; the report says what was noticed.
+ok('jersey: three players from a CSV come out as three files named after them', ['amy-7.3mf', 'ben-23.3mf', 'wang-100.3mf'].every((n) => files.includes(n)) && files.length === 4, files.join());
+ok('jersey: the Chinese name is ok, with the note about its strokes in the report', /4,wang-100,ok,yes,/.test(report) && report.includes('同一個字裡有筆畫相連'), report.split('\n').slice(1).join(' | ').slice(0, 300));
 
 // ----- library -----
 await page.goto(base + '/', { waitUntil: 'networkidle0' });

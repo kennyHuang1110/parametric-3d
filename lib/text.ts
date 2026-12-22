@@ -111,6 +111,8 @@ export interface TextLayout {
   size: number;
   spacing: number;
   notes: Note[];
+  /** The same outlines one list per character (in reading order; spaces have none), to tell which characters touch. */
+  glyphs: SimplePolygon[][];
 }
 
 /**
@@ -121,7 +123,7 @@ export interface TextLayout {
 export function layoutText(font: Font, str: string, opts: TextOptions): TextLayout {
   const text = str.replace(/\s+$/u, '');
   const notes: Note[] = [];
-  if (!text.trim()) return { contours: [], width: 0, size: opts.size, spacing: opts.spacing ?? 0, notes };
+  if (!text.trim()) return { contours: [], width: 0, size: opts.size, spacing: opts.spacing ?? 0, notes, glyphs: [] };
 
   const missing = missingGlyphs(font, text);
   if (missing.length) notes.push({ code: 'text.missing-glyph', level: 'warn', text: `字型沒有這些字：${missing.join(' ')}（會留空）` });
@@ -165,7 +167,13 @@ export function layoutText(font: Font, str: string, opts: TextOptions): TextLayo
     const align = opts.align ?? 'center';
     const dx = align === 'left' ? 0 : align === 'right' ? -width : -width / 2;
     const contours = pathToContours(path.commands).map((poly) => poly.map(([x, y]): [number, number] => [x + dx, y + dy]));
-    return { contours, width, size, spacing, notes };
+    // Per character, at the same positions the whole-line path uses.
+    const glyphs: SimplePolygon[][] = [];
+    (font as FontExt).forEachGlyph(text, 0, 0, size, { kerning: true, letterSpacing }, (glyph, gx) => {
+      const polys = pathToContours(glyph.getPath(gx, 0, size).commands).map((poly) => poly.map(([x, y]): [number, number] => [x + dx, y + dy]));
+      if (polys.length) glyphs.push(polys);
+    });
+    return { contours, width, size, spacing, notes, glyphs };
   }
 
   // Bent: each glyph is placed by its centre at angle (centre x / R) along the
@@ -175,7 +183,9 @@ export function layoutText(font: Font, str: string, opts: TextOptions): TextLayo
   if (width > 2 * Math.PI * R) notes.push({ code: 'text.wraps', level: 'error', text: `文字比整個圓周（${(2 * Math.PI * R).toFixed(0)} mm）還長，會自己繞過去重疊`, data: { width, room: 2 * Math.PI * R } });
   const turn = ((opts.arc.turn ?? 0) * Math.PI) / 180;
   const contours: SimplePolygon[] = [];
+  const glyphs: SimplePolygon[][] = [];
   const place = (glyph: GlyphLike, gx: number) => {
+    const first = contours.length;
     const adv = (glyph.advanceWidth ?? 0) * (size / font.unitsPerEm);
     const xc = gx + adv / 2 - width / 2;
     const th = xc / R;
@@ -203,9 +213,26 @@ export function layoutText(font: Font, str: string, opts: TextOptions): TextLayo
         }),
       );
     }
+    if (contours.length > first) glyphs.push(contours.slice(first));
   };
   (font as FontExt).forEachGlyph(text, 0, 0, size, { kerning: true, letterSpacing }, (glyph, gx) => place(glyph, gx));
-  return { contours, width, size, spacing, notes };
+  return { contours, width, size, spacing, notes, glyphs };
+}
+
+/**
+ * Which neighbouring characters the bold has fused: indexes i where character
+ * i and i + 1 overlap once thickened but did not before (cursive or kerned
+ * pairs that already touch are not the bold's doing).
+ */
+export function fusedNeighbours(M: ManifoldToplevel, glyphs: SimplePolygon[][], bold: number): number[] {
+  const { CrossSection } = M;
+  const plain = glyphs.map((g) => CrossSection.ofPolygons(g, 'NonZero'));
+  const thick = plain.map((c) => c.offset(bold, 'Round', 2, 16));
+  const out: number[] = [];
+  for (let i = 0; i + 1 < glyphs.length; i++) {
+    if (thick[i].intersect(thick[i + 1]).area() > 1e-4 && plain[i].intersect(plain[i + 1]).area() <= 1e-4) out.push(i);
+  }
+  return out;
 }
 
 /** `layoutText` as a CrossSection, with `bold` applied and its side effects noted. */
@@ -228,8 +255,13 @@ export function textToCrossSection(M: ManifoldToplevel, font: Font, str: string,
     if (bold > 0 && after.holes < before.holes)
       say({ code: 'text.holes-filled', level: 'warn', text: `加粗後有 ${before.holes - after.holes} 個字的內孔被填掉了（口、O、8 這類）；減少加粗或放大字級`, data: { before: before.holes, after: after.holes, bold } });
     // Fewer pieces may be strokes of one character touching (harmless) or neighbours fused (hard to read): a warning, not a failure.
-    if (bold > 0 && after.pieces < before.pieces)
-      say({ code: 'text.merged', level: 'warn', text: `加粗後有筆畫或相鄰的字黏在一起（${before.pieces} 塊變 ${after.pieces} 塊）；減少加粗或加大字距`, data: { before: before.pieces, after: after.pieces, bold } });
+    if (bold > 0 && after.pieces < before.pieces) {
+      // Two different things: strokes of one character touching (it still reads), and neighbouring characters fused (it may not).
+      const fused = fusedNeighbours(M, lay.glyphs, bold);
+      if (fused.length)
+        say({ code: 'text.merged', level: 'warn', text: `加粗後相鄰的字黏在一起（第 ${fused.map((i) => `${i + 1}、${i + 2}`).join('；')} 個字）；減少加粗或加大字距`, data: { before: before.pieces, after: after.pieces, bold, pairs: fused.length } });
+      else say({ code: 'text.strokes-joined', level: 'info', text: `加粗後同一個字裡有筆畫相連（${before.pieces} 塊變 ${after.pieces} 塊），字與字之間沒有黏住`, data: { before: before.pieces, after: after.pieces, bold } });
+    }
     if (bold < 0 && after.pieces > before.pieces)
       say({ code: 'text.broken', level: 'warn', text: `變細後有筆畫斷開（${before.pieces} 塊變 ${after.pieces} 塊）`, data: { before: before.pieces, after: after.pieces, bold } });
   }

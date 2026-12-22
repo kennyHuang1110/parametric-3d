@@ -164,8 +164,9 @@ const plate = () => {
   await sleep(300);
   const n = (await page.$$('.issue-list button')).length;
   await page.click('.view-cube [data-view="front"]');
-  await sleep(500);
-  const before = await cam(page);
+  // Record the camera once it has stopped moving (two equal readings), however busy the machine is.
+  let before = await cam(page);
+  for (let i = 0; i < 20; i++) { await sleep(250); const now = await cam(page); if (now.cam === before.cam && now.target === before.target && i > 0) break; before = now; }
   await page.evaluate(() => document.querySelector('.issue-list button').click());
   await sleep(700);
   const b = await bar(page);

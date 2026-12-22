@@ -277,7 +277,8 @@ export function shapeSolid(s: Shape, deps: SceneDeps, note?: (msg: string) => vo
         fit: s.fitW > 0 ? { width: s.fitW, minSize: s.minSize } : undefined,
         notes,
       });
-      for (const n of notes) note?.(noteText(n));
+      // Strokes of one character touching is not worth a step warning.
+      for (const n of notes) if (typeof n === 'string' || n.code !== 'text.strokes-joined') note?.(noteText(n));
       if (cs.isEmpty()) throw new Error('沒有文字');
       return cs.extrude(pos(s.depth, '厚度'));
     }
