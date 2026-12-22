@@ -27,7 +27,7 @@ const settle = async () => { await sleep(700); await page.waitForFunction(() => 
 // ---------- fresh browser: everything listed, nothing recent ----------
 await home();
 const all = await shown();
-ok('fresh: all 22 templates listed', all.length === 22, String(all.length));
+ok('fresh: all 27 templates listed', all.length === 27, String(all.length));
 ok('name tags come first, storage after', all[0] === 'name-tag' && all.indexOf('storage-box') > all.indexOf('maze-box'), all.slice(0, 4).join());
 ok('fresh: no 繼續上次 yet', !(await page.$('.recent')));
 const meta = await page.$$eval('.cards > .card', (es) => es.map((e) => e.innerText));
@@ -48,12 +48,12 @@ await search('完全找不到的字');
 ok('no match: message and no cards', (await shown()).length === 0 && (await page.$eval('.lib-count', (e) => e.innerText)).includes('找不到「完全找不到的字」'));
 await page.evaluate(() => [...document.querySelectorAll('.lib-count button')].find((b) => b.innerText.trim() === '顯示全部').click());
 await sleep(200);
-ok('顯示全部 clears the search', (await shown()).length === 22 && (await page.$eval('.lib-search', (e) => e.value)) === '');
+ok('顯示全部 clears the search', (await shown()).length === 27 && (await page.$eval('.lib-search', (e) => e.value)) === '');
 await search('收納');
 await page.focus('.lib-search');
 await page.keyboard.press('Escape');
 await sleep(200);
-ok('Esc in the search box clears it', (await shown()).length === 22);
+ok('Esc in the search box clears it', (await shown()).length === 27);
 
 // ---------- categories ----------
 await filter('storage');

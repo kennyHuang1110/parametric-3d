@@ -21,6 +21,8 @@ const state = () => page.evaluate(() => ({
   title: document.querySelector('.hud-actions button')?.title ?? '',
 }));
 
+// The first (empty) build may still be running on a busy machine: wait for it rather than read "still computing".
+await page.waitForFunction(() => !(document.querySelector('.export-why')?.innerText ?? '').includes('還在計算'), { timeout: 60000 }).catch(() => {});
 ok('empty project: export off, says the model is empty', (await state()).disabled.every(Boolean) && (await state()).why.includes('模型是空的'), JSON.stringify(await state()));
 await add('圓環');
 ok('a torus: export on', (await state()).disabled.every((d) => !d) && (await state()).why === '', JSON.stringify(await state()));
