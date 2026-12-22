@@ -81,7 +81,10 @@ await A.page.screenshot({ path: path.join(out, 'keyring-A.png') });
 const a3 = await A.read3mf();
 console.log('A 3mf', JSON.stringify(a3));
 ok('A: 3MF has plate, veins, text, model as parts of one object', a3.objs.length === 4 && a3.items === 1 && a3.objs.some((o) => o.name.endsWith('另一色')));
-await A.clickText('.studio-top-actions button', '下載專案檔（.p3d.json）'); await sleep(2500);
+await A.clickText('.studio-top-actions button', '下載專案檔（.p3d.json）');
+// The bundle carries the imported model: wait for the file instead of a fixed pause.
+for (let i = 0; i < 120 && !fs.readdirSync(A.dl).some((f) => f.endsWith('.p3d.json')); i++) await sleep(250);
+await sleep(800);
 const projFile = path.join(A.dl, fs.readdirSync(A.dl).find((f) => f.endsWith('.p3d.json')));
 const saved = JSON.parse(fs.readFileSync(projFile, 'utf8'));
 ok('saved file carries the model file and the picture', Object.keys(saved.assets?.meshes ?? {}).length === 1 && saved.bodies[0].shape.src.startsWith('data:image/png'), `${(fs.statSync(projFile).size / 1024).toFixed(0)} KB`);
