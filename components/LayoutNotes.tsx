@@ -17,7 +17,8 @@ export default function LayoutNotes({
   offer,
   trial,
 }: {
-  notes: Note[];
+  /** `owner`: the body a remark belongs to (studio); `label`: its field's label when not in `labels`. */
+  notes: (Note & { owner?: string; label?: string })[];
   /** Field labels by param key. */
   labels: Record<string, string>;
   onGo?: (note: Note) => void;
@@ -33,13 +34,14 @@ export default function LayoutNotes({
       {notes.length > 0 ? (
         <ul>
           {notes.map((n, i) => (
-            <li key={i} data-level={n.level} data-code={n.code} data-field={n.field ?? ''}>
+            <li key={i} data-level={n.level} data-code={n.code} data-field={n.field ?? ''} data-owner={n.owner ?? ''}>
               <span className="check-icon" aria-hidden="true">
                 {ICON[n.level]}
               </span>
-              <button type="button" className="link" disabled={!onGo || !n.field} onClick={() => onGo?.(n)} title={n.field ? '到這個欄位，並從正上方看' : undefined}>
+              <button type="button" className="link" disabled={!onGo || (!n.field && !n.owner)} onClick={() => onGo?.(n)} title={n.field ? '到這個欄位，並從正上方看' : undefined}>
                 <span className="visually-hidden">{WORD[n.level]}：</span>
-                {n.field && labels[n.field] && <strong>{labels[n.field]}</strong>}
+                {n.owner && <strong className="note-owner">{n.owner}</strong>}
+                {n.field && (n.label ?? labels[n.field]) && <strong>{n.label ?? labels[n.field]}</strong>}
                 {n.text}
               </button>
             </li>

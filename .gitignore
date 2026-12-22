@@ -10,3 +10,7 @@ exports/
 examples/
 /*.png
 /parametric-3d-ui-review.html
+
+# Review notes and test packs dropped into the project folder stay local.
+/parametric-3d-*.md
+/parametric-3d-*.zip

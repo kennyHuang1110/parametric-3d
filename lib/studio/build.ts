@@ -6,7 +6,7 @@
  * away from earlier parts (so parts stay disjoint and keep their own colour);
  * a cut or intersect body applies to every part before it.
  */
-import { noteText, type NoteLike } from '../notes';
+import { noteText, toNote, type BodyNote, type Note, type NoteLike } from '../notes';
 import { pathPoints, profileHalfWidth, profileSection, sweepIssues, sweepSolid } from './sweep';
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import type { RawMesh, TextOptions, Values } from '../template';
@@ -24,8 +24,8 @@ export interface SceneDeps {
   text: (s: string, o: TextOptions) => CrossSection;
   /** Imported meshes by their param value ("mesh:<hash>/<name>"). */
   meshes: Record<string, RawMesh>;
-  /** A template's parts unioned, or throws. */
-  template: (id: string, values: Values) => Manifold;
+  /** A template's parts unioned (with the template's own layout remarks, when it has any), or throws. */
+  template: (id: string, values: Values) => Manifold | { solid: Manifold; notes?: NoteLike[] };
   /** Decoded pictures by their data URL (image bodies; missing = the built-in sample). */
   images?: Record<string, GrayImage>;
 }
@@ -38,6 +38,8 @@ export interface SceneOut {
   /** Each body's shape in its own frame (one copy, before placement). */
   local: { bodyId: string; solid: Manifold }[];
   notes: string[];
+  /** Layout remarks of template bodies (text too wide, outside the shape…), each bound to its body. */
+  issues: BodyNote[];
   /**
    * For the body being sketched: outlines of everything before it where it
    * meets the sketch plane, in sketch coordinates (to trace or snap to).
@@ -62,10 +64,19 @@ const sumVolume = (ps: { solid: Manifold }[]) => ps.reduce((n, p) => n + p.solid
 
 // Shapes are cached as plain arrays (WASM objects are freed after each build).
 const cache = new Map<string, { vert: Float32Array; tri: Uint32Array }>();
+/** Layout remarks of template bodies by the same key as their cached mesh, so a cache hit still reports them. */
+const templateNotes = new Map<string, Note[]>();
 
 export function buildScene(project: Project, deps: SceneDeps, focus?: string | null): SceneOut {
   const { M } = deps;
-  const out: SceneOut = { parts: [], tools: [], local: [], notes: [], ref: [], steps: [] };
+  const out: SceneOut = { parts: [], tools: [], local: [], notes: [], issues: [], ref: [], steps: [] };
+  // A body's remarks: kept with its id, and anything beyond information is a step warning too (so the status is never a green tick).
+  const issue = (b: Body) => (n: Note) => {
+    // A hidden body is still shaped (for its outline) but is not part of the model: it has nothing to report.
+    if (b.hidden) return;
+    out.issues.push({ ...n, bodyId: b.id });
+    if (n.level !== 'info') warn(b, n.text);
+  };
   let parts: SceneOut['parts'] = [];
   const warn = (b: Body, msg: string, level: StepNote['level'] = 'warn') => out.steps.push({ bodyId: b.id, level, msg });
   // Earlier cuts, to tell when a later added body fills one back in.
@@ -91,10 +102,10 @@ export function buildScene(project: Project, deps: SceneDeps, focus?: string | n
         local = r.main ?? r.reliefs[0].solid;
         reliefs = r.main ? r.reliefs : r.reliefs.slice(1);
       } else if (finishActive(b.finish)) {
-        const r = finishedSolid(b.shape, b.finish, deps, () => shapeSolid(b.shape, deps, (m) => warn(b, m)));
+        const r = finishedSolid(b.shape, b.finish, deps, () => shapeSolid(b.shape, deps, (m) => warn(b, m), issue(b)));
         local = r.solid;
         if (r.note) out.notes.push(`「${b.name}」：${r.note}`);
-      } else local = shapeSolid(b.shape, deps, (m) => warn(b, m));
+      } else local = shapeSolid(b.shape, deps, (m) => warn(b, m), issue(b));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       out.notes.push(`「${b.name}」：${msg}`);
@@ -240,7 +251,7 @@ function place(M: ManifoldToplevel, local: Manifold, b: Body): Manifold {
 }
 
 /** A shape in its own frame: footprint centred on the origin, bottom at z = 0. */
-export function shapeSolid(s: Shape, deps: SceneDeps, note?: (msg: string) => void): Manifold {
+export function shapeSolid(s: Shape, deps: SceneDeps, note?: (msg: string) => void, issue?: (n: Note) => void): Manifold {
   const { M } = deps;
   const { Manifold, CrossSection } = M;
   const pos = (v: number, what: string) => {
@@ -327,7 +338,19 @@ export function shapeSolid(s: Shape, deps: SceneDeps, note?: (msg: string) => vo
       // A marker slab for the preview; the real work happens on the parts it splits.
       return Manifold.cube([40, 40, 0.4], true);
     case 'template':
-      return cached(M, `tpl|${s.templateId}|${JSON.stringify(s.values)}`, () => deps.template(s.templateId, s.values));
+    {
+      const key = `tpl|${s.templateId}|${JSON.stringify(s.values)}`;
+      const solid = cached(M, key, () => {
+        const r = deps.template(s.templateId, s.values);
+        const made = 'solid' in r ? r : { solid: r, notes: [] };
+        // Kept beside the cached mesh, without any body id: the same template with the same values in two bodies shares them.
+        templateNotes.set(key, (made.notes ?? []).map(toNote));
+        while (templateNotes.size > 64) templateNotes.delete(templateNotes.keys().next().value!);
+        return made.solid;
+      });
+      for (const n of templateNotes.get(key) ?? []) issue?.(n);
+      return solid;
+    }
     case 'image': {
       const r = imageSolids(M, deps.images?.[s.src], s);
       return r.main ? r.reliefs.reduce((a, x) => a.add(x.solid), r.main) : r.reliefs.slice(1).reduce((a, x) => a.add(x.solid), r.reliefs[0].solid);

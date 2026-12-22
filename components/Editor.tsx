@@ -5,6 +5,7 @@ import { colorKeys, sameColor, schemeOf } from '@/lib/swatches';
 import ColorCompare from './ColorCompare';
 import CheckWalk from './CheckWalk';
 import LayoutNotes from './LayoutNotes';
+import ExportConfirm from './ExportConfirm';
 import { worstLevel, type Note } from '@/lib/notes';
 import { issueText, orderIssues, stepIssue } from '@/lib/issues';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -84,6 +85,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   const [parts, setParts] = useState<MeshPart[]>([]);
   const [stats, setStats] = useState<BuildStats | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const trialRef = useRef<{ key: string; prev: ParamValue; value: ParamValue } | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   // The same remarks with level and field: what the status line, the check list and the batch judge by.
   const [issues, setIssues] = useState<Note[]>([]);
@@ -212,7 +214,9 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
     setBusy(true);
     requested.current = values;
     build(templateId, values);
-    store.set(valuesKey, values);
+    // A value being tried is only previewed: what is saved keeps the value from before until 保留 is pressed.
+    const t = trialRef.current;
+    store.set(valuesKey, t && values[t.key] === t.value ? { ...values, [t.key]: t.prev } : values);
   }, [build, loaded, templateId, values, valuesKey]);
 
   // Printability checks lag the preview a little so slider drags stay smooth.
@@ -290,6 +294,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
 
   // A value being tried from the check list (a lighter bold): dropped when the field is changed by hand.
   const [trial, setTrial] = useState<{ key: string; prev: ParamValue; value: ParamValue } | null>(null);
+  trialRef.current = trial && values[trial.key] === trial.value ? trial : null;
   useEffect(() => {
     if (trial && values[trial.key] !== trial.value) setTrial(null);
   }, [trial, values]);
@@ -326,6 +331,9 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   const presetClean =
     !!activePreset && Object.keys(values).every((k) => activePreset.values[k] === values[k]);
   const baseName = `${templateId}-${presetClean ? safeFileName(activePreset.name) : hashValues(values)}`;
+  // A layout error asks before exporting (warnings do not).
+  const [confirmExport, setConfirmExport] = useState<{ format: string; run: () => void } | null>(null);
+  const guarded = (format: string, run: () => void) => (issues.some((n) => n.level === 'error') ? setConfirmExport({ format, run }) : run());
   const exportStl = (only?: MeshPart) => {
     if (!parts.length) return;
     const list = only ? [only] : parts;
@@ -353,6 +361,17 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
     setTab('props');
     setReveal({ key: n.field, n: Date.now() });
     setViewReq({ kind: 'top', key: Date.now() });
+    // Highlight the characters the remark is about (positions are code points; the input counts UTF-16 units).
+    const range = n.range;
+    if (range) {
+      setTimeout(() => {
+        const el = document.getElementById(`param-${n.field}`);
+        if (!(el instanceof HTMLInputElement)) return;
+        const units = (k: number) => [...el.value].slice(0, k).join('').length;
+        el.focus();
+        el.setSelectionRange(units(range[0]), units(range[1]));
+      }, 200);
+    }
   };
   // Merged strokes: offer a lighter bold to try; it can be kept or taken back in one step.
   const boldDef = template.params.bold;
@@ -364,7 +383,8 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
       ? {
           label: `加粗 ${lighter.toFixed(2)} mm`,
           onTry: () => {
-            setTrial({ key: 'bold', prev: boldNow, value: lighter });
+            trialRef.current = { key: 'bold', prev: boldNow, value: lighter };
+            setTrial(trialRef.current);
             setValues((v) => ({ ...v, bold: lighter }));
           },
         }
@@ -481,7 +501,12 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
               trial
                 ? {
                     label: `加粗 ${Number(trial.value).toFixed(2)} mm（原本 ${Number(trial.prev).toFixed(2)} mm）`,
-                    onKeep: () => setTrial(null),
+                    onKeep: () => {
+                      // Only now does the tried value become the saved one.
+                      trialRef.current = null;
+                      setTrial(null);
+                      store.set(valuesKey, values);
+                    },
                     onUndo: () => {
                       const t = trial;
                       setTrial(null);
@@ -605,10 +630,22 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
         blockedTitle={gateTitle(gate)}
         blockedWhy={gate.blocked[0] ?? null}
         exportDisabled={gate.blocked.length > 0}
-        onStl={() => exportStl()}
-        on3mf={export3mf}
+        onStl={() => guarded('STL', () => exportStl())}
+        on3mf={() => guarded('3MF', export3mf)}
       />
 
+      {confirmExport && (
+        <ExportConfirm
+          format={confirmExport.format}
+          reasons={issues.filter((n) => n.level === 'error').map((n) => `${n.field && fieldLabels[n.field] ? `${fieldLabels[n.field]}：` : ''}${n.text}`)}
+          onBack={() => setConfirmExport(null)}
+          onExport={() => {
+            const run = confirmExport.run;
+            setConfirmExport(null);
+            run();
+          }}
+        />
+      )}
       {batchOpen && (
         <BatchDialog
           template={template}

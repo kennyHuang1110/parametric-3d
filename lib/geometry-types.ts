@@ -1,4 +1,4 @@
-import type { Note } from './notes';
+import type { BodyNote, Note } from './notes';
 import type { CheckOptions, PartAnalysis } from './analysis';
 import type { Issue } from './issues';
 import type { Values } from './template';
@@ -62,7 +62,7 @@ export interface SceneMesh {
   indices: Uint32Array;
 }
 export type SceneResult =
-  | { ok: true; buildId: number; parts: ScenePart[]; tools: SceneMesh[]; local: SceneMesh[]; stats: BuildStats; notes: string[]; ref: [number, number][][]; steps: StepNote[] }
+  | { ok: true; buildId: number; parts: ScenePart[]; tools: SceneMesh[]; local: SceneMesh[]; stats: BuildStats; notes: string[]; /** Layout remarks of template bodies, bound to their body. */ issues: BodyNote[]; ref: [number, number][][]; steps: StepNote[] }
   | { ok: false; error: string };
 
 export interface GeometryApi {

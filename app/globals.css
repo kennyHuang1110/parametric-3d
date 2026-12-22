@@ -785,3 +785,7 @@ details.studio-add[open] > summary { margin-bottom: 8px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .batch-warn { font-size: 13px; }
 .batch-results li[data-included='no'] strong { text-decoration: line-through; color: var(--muted); }
+.export-confirm { width: min(520px, 100%); }
+.export-confirm-reasons { margin: 10px 0; padding-left: 20px; color: var(--error); display: grid; gap: 4px; }
+.batch-report { margin: 0 0 8px; }
+.layout-notes .note-owner { color: var(--muted); font-weight: 600; margin-right: 6px; }

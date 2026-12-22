@@ -42,6 +42,8 @@ export default function BatchDialog({ template, base, presets, bed, printerName,
   const [error, setError] = useState<string | null>(null);
   // Rows with a warning (merged strokes, near an edge, over the bed) are packed only when asked for.
   const [includeWarn, setIncludeWarn] = useState(false);
+  // The last run's report, downloadable on its own (also when no row was packed).
+  const [reportCsv, setReportCsv] = useState<string | null>(null);
   const cancelled = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -66,6 +68,7 @@ export default function BatchDialog({ template, base, presets, bed, printerName,
   const run = async () => {
     setError(null);
     setResults([]);
+    setReportCsv(null);
     const parsed = parseBatch(csv, template.params, base, (i) => `${template.id}-${String(i).padStart(2, '0')}`);
     if (parsed.error) return setError(parsed.error);
 
@@ -134,9 +137,10 @@ export default function BatchDialog({ template, base, presets, bed, printerName,
       setRunning(false);
     }
 
+    setReportCsv(report.length > 1 ? toCsv(report) : null);
     const count = Object.keys(files).length;
     if (count === 0) {
-      setError(cancelled.current ? '已取消' : out.some((r) => r.status === 'warn') ? '沒有可收錄的列：有提醒的列預設不收錄，原因見下表' : '沒有成功產生任何檔案');
+      setError(cancelled.current ? '已取消' : out.some((r) => r.status === 'warn') ? '沒有可收錄的列：有提醒的列預設不收錄，原因見下表（可以下載檢查報表）' : '沒有成功產生任何檔案：原因見下表（可以下載檢查報表）');
       return;
     }
     files['batch-report.csv'] = strToU8(toCsv(report));
@@ -229,6 +233,11 @@ export default function BatchDialog({ template, base, presets, bed, printerName,
               <p className="presets-msg ok" role="status">
                 完成：收錄 {okCount} 個檔案，{results.filter((r) => r.status === 'warn' && !r.included).length} 列有提醒未收錄，{results.filter((r) => r.status === 'error').length} 列跳過
               </p>
+            )}
+            {!running && reportCsv && (
+              <button type="button" className="secondary batch-report" onClick={() => downloadBlob(new Blob([reportCsv], { type: 'text/csv' }), `${template.id}-batch-report.csv`)}>
+                下載檢查報表（CSV）
+              </button>
             )}
             <ul className="batch-results">
               {results.map((r) => (

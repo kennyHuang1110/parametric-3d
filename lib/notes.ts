@@ -21,8 +21,12 @@ export interface Note {
   field?: string;
   text: string;
   /** Figures behind the sentence (mm), for reports and tests. */
-  data?: Record<string, number>;
+  data?: Record<string, number>;  /** The characters it is about, as [start, end) positions in the text as typed (spaces count), when known. */
+  range?: [number, number];
 }
+
+/** A remark bound to the studio body it came from. */
+export type BodyNote = Note & { bodyId: string };
 
 export type NoteLike = string | Note;
 

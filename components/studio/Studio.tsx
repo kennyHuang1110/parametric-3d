@@ -47,6 +47,9 @@ import { getDesign, saveDesign } from '@/lib/studio/designs';
 import { canvasThumb } from '@/lib/presets-client';
 import ColorField from '../ColorField';
 import CheckWalk from '../CheckWalk';
+import LayoutNotes from '../LayoutNotes';
+import ExportConfirm from '../ExportConfirm';
+import type { BodyNote } from '@/lib/notes';
 import PhotoPocketDialog from './PhotoPocketDialog';
 import VersionsDialog from './VersionsDialog';
 import { DEFAULT_SHOWCASE, normalizeShowcase, type ShowcaseSettings } from '@/lib/showcase';
@@ -135,6 +138,9 @@ export default function Studio() {
   const [batchOpen, setBatchOpen] = useState(false);
   const [savingDesign, setSavingDesign] = useState(false);
   const [photoOpen, setPhotoOpen] = useState(false);
+  // Layout remarks of template bodies (text too wide, outside the shape…), each bound to its body.
+  const [issues, setIssues] = useState<BodyNote[]>([]);
+  const [reveal, setReveal] = useState<{ key: string; n: number } | null>(null);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [designName, setDesignName] = useState('');
   /** True for the frames in which the preview is captured: no selection highlight or gizmo in the picture. */
@@ -194,6 +200,7 @@ export default function Studio() {
           setStats(r.stats);
           setNotes(r.notes);
           setSteps(r.steps);
+          setIssues(r.issues ?? []);
           setRefOutline(r.ref);
           setBuildId(r.buildId);
           setError(null);
@@ -392,6 +399,9 @@ export default function Studio() {
     };
   }, [bands, plan, parts]);
   const bandLayers = useMemo(() => (bands && plan ? bands.map((b) => (Number.isFinite(b.z0) ? layerFrom(plan, b.z0) : 1)) : []), [bands, plan]);
+  // A layout error in a template body asks before exporting (warnings do not).
+  const [confirmExport, setConfirmExport] = useState<{ format: string; run: () => void } | null>(null);
+  const guarded = (format: string, run: () => void) => (issues.some((n) => n.level === 'error') ? setConfirmExport({ format, run }) : run());
   const export3mf = async () => {
     try {
       const out = bands && plan ? await bandParts(parts, plan) : parts;
@@ -767,7 +777,7 @@ export default function Studio() {
           ) : body ? (
             <>
               {others.length > 0 && <AlignPanel anchor={body} others={others} local={local} />}
-              <Inspector key={body.id} body={body} vars={formulaInfo.vars} errors={formulaInfo.errors} onDrop={() => dropToBed(body)} onSketch={() => setSketching(body.id)} />
+              <Inspector key={body.id} body={body} vars={formulaInfo.vars} errors={formulaInfo.errors} onDrop={() => dropToBed(body)} onSketch={() => setSketching(body.id)} reveal={reveal} />
             </>
           ) : (
             <div className="pane-empty">
@@ -785,6 +795,23 @@ export default function Studio() {
 
         <aside className="pane pane-check" aria-label="檢查" {...panes.register('check')}>
           {parts.length > 0 && <ColorPanel plan={plan} parts={parts} onChange={(c) => s.commit({ ...useStudio.getState().project, colors: c }, 'colors')} project={project} onProject={(next) => s.commit(next)} />}
+          <LayoutNotes
+            notes={issues.map((n) => {
+              const b = project.bodies.find((x) => x.id === n.bodyId);
+              const t = b?.shape.kind === 'template' ? getTemplate(b.shape.templateId) : undefined;
+              return { ...n, owner: b?.name, label: n.field ? t?.params[n.field]?.label : undefined };
+            })}
+            labels={{}}
+            onGo={(n) => {
+              const id = (n as BodyNote).bodyId;
+              if (!id) return;
+              // Select the body, show its fields with this one in view, and look from above.
+              s.select(id);
+              setTab('props');
+              if (n.field) setReveal({ key: n.field, n: Date.now() });
+              setViewReq({ kind: 'top', key: Date.now() });
+            }}
+          />
           <PrintPanel
             parts={parts}
             analysis={analysed ? analysis : null}
@@ -1072,9 +1099,21 @@ export default function Studio() {
         blockedTitle={gateTitle(gate)}
         blockedWhy={gate.blocked.length ? `${gate.blocked[0]}${gate.blocked.length > 1 ? `（還有 ${gate.blocked.length - 1} 項）` : ''}` : null}
         exportDisabled={gate.blocked.length > 0}
-        onStl={() => downloadBlob(toBinaryStl(parts), `${safeFileName(stamp())}.stl`)}
-        on3mf={() => void export3mf()}
+        onStl={() => guarded('STL', () => downloadBlob(toBinaryStl(parts), `${safeFileName(stamp())}.stl`))}
+        on3mf={() => guarded('3MF', () => void export3mf())}
       />
+      {confirmExport && (
+        <ExportConfirm
+          format={confirmExport.format}
+          reasons={issues.filter((n) => n.level === 'error').map((n) => `「${project.bodies.find((b) => b.id === n.bodyId)?.name ?? '?'}」：${n.text}`)}
+          onBack={() => setConfirmExport(null)}
+          onExport={() => {
+            const run = confirmExport.run;
+            setConfirmExport(null);
+            run();
+          }}
+        />
+      )}
       {versionsOpen && (
         <VersionsDialog
           project={project}
@@ -1119,7 +1158,7 @@ function withExpr(exprs: Body['exprs'], key: string, expr: string | null): Body[
   return Object.keys(next).length ? next : undefined;
 }
 
-function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars: Vars; errors: FormulaError[]; onDrop: () => void; onSketch: () => void }) {
+function Inspector({ body, vars, errors, onDrop, onSketch, reveal }: { body: Body; vars: Vars; errors: FormulaError[]; onDrop: () => void; onSketch: () => void; /** A template field to bring into view (clicked in the check list). */ reveal?: { key: string; n: number } | null }) {
   const s = useStudio();
   const id = body.id;
   const shape = body.shape;
@@ -1170,6 +1209,7 @@ function Inspector({ body, vars, errors, onDrop, onSketch }: { body: Body; vars:
           {tpl && (
             <ParamPanel
               idPrefix="tpl-"
+              reveal={reveal}
               schema={tpl.params}
               values={normalizeValues(tpl.params, shape.values)}
               formulas={fx('tpl')}

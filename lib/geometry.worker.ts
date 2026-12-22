@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { toNote, type Note } from './notes';
+import { toNote, type BodyNote, type Note } from './notes';
 import * as Comlink from 'comlink';
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import opentype, { type Font } from 'opentype.js';
@@ -437,7 +437,7 @@ async function buildScene(project: Project, focus?: string | null, opts?: { cach
       if (def.type === 'image' && typeof src === 'string' && pictures[src]) imgs[k] = pictures[src];
     }
     const out = t.build({ v: v as never, M, text, images: imgs, meshes: {} });
-    return M.Manifold.union(out.parts.map((p) => p.solid));
+    return { solid: M.Manifold.union(out.parts.map((p) => p.solid)), notes: out.notes ?? [] };
   };
 
   const parts: ScenePart[] = [];
@@ -445,6 +445,7 @@ async function buildScene(project: Project, focus?: string | null, opts?: { cach
   const local: SceneMesh[] = [];
   let ref: [number, number][][] = [];
   let steps: StepNote[] = [];
+  let issues: BodyNote[] = [];
   let volume = 0, area = 0, triangles = 0;
   let error: string | null = null;
   const created = track(() => {
@@ -452,6 +453,7 @@ async function buildScene(project: Project, focus?: string | null, opts?: { cach
       const out = evalScene(project, { M, text, meshes: meshesByRef, template, images: pictures }, focus);
       ref = out.ref;
       steps = out.steps;
+      issues = out.issues;
       notes.push(...out.notes);
       for (const p of out.parts) {
         const status = p.solid.status();
@@ -495,6 +497,7 @@ async function buildScene(project: Project, focus?: string | null, opts?: { cach
     tools,
     local,
     notes,
+    issues,
     ref,
     steps,
     stats: {

@@ -89,8 +89,12 @@ export default function StudioBatchDialog({
             overBed: [...objectSizes(r.parts).values()].some((sz) => sz.some((v, k) => v > bed[k] + 1e-6)) ? printerName : null,
             name: (id) => row.project.bodies.find((b) => b.id === id)?.name ?? '?',
           });
-          const errors = gate.blocked;
-          const warns = [...row.warnings, ...gate.warnings];
+          // A template body whose layout does not do what was asked (text too wide, outside the solid) fails the row,
+          // like on the template page; its other remarks stay warnings.
+          const nameOf = (id: string) => row.project.bodies.find((b) => b.id === id)?.name ?? '?';
+          const layoutErrors = (r.issues ?? []).filter((n) => n.level === 'error').map((n) => `「${nameOf(n.bodyId)}」：${n.text}`);
+          const errors = [...gate.blocked, ...layoutErrors];
+          const warns = [...row.warnings, ...gate.warnings.filter((w) => !layoutErrors.includes(w))];
           out.push({
             line: row.line,
             name: row.name,

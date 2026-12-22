@@ -113,6 +113,8 @@ export interface TextLayout {
   notes: Note[];
   /** The same outlines one list per character (in reading order; spaces have none), to tell which characters touch. */
   glyphs: SimplePolygon[][];
+  /** For each entry of `glyphs`, its position in the text as typed (code points, spaces counted). Empty when it cannot be told (ligatures). */
+  glyphChars: number[];
 }
 
 /**
@@ -123,7 +125,7 @@ export interface TextLayout {
 export function layoutText(font: Font, str: string, opts: TextOptions): TextLayout {
   const text = str.replace(/\s+$/u, '');
   const notes: Note[] = [];
-  if (!text.trim()) return { contours: [], width: 0, size: opts.size, spacing: opts.spacing ?? 0, notes, glyphs: [] };
+  if (!text.trim()) return { contours: [], width: 0, size: opts.size, spacing: opts.spacing ?? 0, notes, glyphs: [], glyphChars: [] };
 
   const missing = missingGlyphs(font, text);
   if (missing.length) notes.push({ code: 'text.missing-glyph', level: 'warn', text: `字型沒有這些字：${missing.join(' ')}（會留空）` });
@@ -169,11 +171,17 @@ export function layoutText(font: Font, str: string, opts: TextOptions): TextLayo
     const contours = pathToContours(path.commands).map((poly) => poly.map(([x, y]): [number, number] => [x + dx, y + dy]));
     // Per character, at the same positions the whole-line path uses.
     const glyphs: SimplePolygon[][] = [];
+    const glyphChars: number[] = [];
+    let seen = 0;
     (font as FontExt).forEachGlyph(text, 0, 0, size, { kerning: true, letterSpacing }, (glyph, gx) => {
       const polys = pathToContours(glyph.getPath(gx, 0, size).commands).map((poly) => poly.map(([x, y]): [number, number] => [x + dx, y + dy]));
-      if (polys.length) glyphs.push(polys);
+      if (polys.length) {
+        glyphs.push(polys);
+        glyphChars.push(seen);
+      }
+      seen++;
     });
-    return { contours, width, size, spacing, notes, glyphs };
+    return { contours, width, size, spacing, notes, glyphs, glyphChars: seen === [...text].length ? glyphChars : [] };
   }
 
   // Bent: each glyph is placed by its centre at angle (centre x / R) along the
@@ -184,6 +192,8 @@ export function layoutText(font: Font, str: string, opts: TextOptions): TextLayo
   const turn = ((opts.arc.turn ?? 0) * Math.PI) / 180;
   const contours: SimplePolygon[] = [];
   const glyphs: SimplePolygon[][] = [];
+  const glyphChars: number[] = [];
+  let seen = 0;
   const place = (glyph: GlyphLike, gx: number) => {
     const first = contours.length;
     const adv = (glyph.advanceWidth ?? 0) * (size / font.unitsPerEm);
@@ -213,10 +223,14 @@ export function layoutText(font: Font, str: string, opts: TextOptions): TextLayo
         }),
       );
     }
-    if (contours.length > first) glyphs.push(contours.slice(first));
+    if (contours.length > first) {
+      glyphs.push(contours.slice(first));
+      glyphChars.push(seen);
+    }
+    seen++;
   };
   (font as FontExt).forEachGlyph(text, 0, 0, size, { kerning: true, letterSpacing }, (glyph, gx) => place(glyph, gx));
-  return { contours, width, size, spacing, notes, glyphs };
+  return { contours, width, size, spacing, notes, glyphs, glyphChars: seen === [...text].length ? glyphChars : [] };
 }
 
 /**
@@ -258,8 +272,16 @@ export function textToCrossSection(M: ManifoldToplevel, font: Font, str: string,
     if (bold > 0 && after.pieces < before.pieces) {
       // Two different things: strokes of one character touching (it still reads), and neighbouring characters fused (it may not).
       const fused = fusedNeighbours(M, lay.glyphs, bold);
-      if (fused.length)
-        say({ code: 'text.merged', level: 'warn', text: `加粗後相鄰的字黏在一起（第 ${fused.map((i) => `${i + 1}、${i + 2}`).join('；')} 個字）；減少加粗或加大字距`, data: { before: before.pieces, after: after.pieces, bold, pairs: fused.length } });
+      if (fused.length) {
+        // Name the characters and say where they are in the text as typed (spaces count), so the field can be highlighted.
+        const chars = [...str];
+        const at = (g: number) => (lay.glyphChars.length ? lay.glyphChars[g] : g);
+        const known = lay.glyphChars.length > 0;
+        const pairs = fused.map((i) => (known ? `「${chars[at(i)]}」與「${chars[at(i + 1)]}」（第 ${at(i) + 1}、${at(i + 1) + 1} 個字）` : `第 ${i + 1}、${i + 2} 個有筆畫的字`));
+        const note: Note = { code: 'text.merged', level: 'warn', text: `加粗後相鄰的字黏在一起：${pairs.join('；')}；減少加粗或加大字距`, data: { before: before.pieces, after: after.pieces, bold, pairs: fused.length } };
+        if (known) note.range = [at(fused[0]), at(fused[fused.length - 1] + 1) + 1];
+        say(note);
+      }
       else say({ code: 'text.strokes-joined', level: 'info', text: `加粗後同一個字裡有筆畫相連（${before.pieces} 塊變 ${after.pieces} 塊），字與字之間沒有黏住`, data: { before: before.pieces, after: after.pieces, bold } });
     }
     if (bold < 0 && after.pieces > before.pieces)
