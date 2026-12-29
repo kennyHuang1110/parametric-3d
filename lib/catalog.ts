@@ -37,6 +37,7 @@ export const CATALOG: Record<string, CatalogEntry> = {
   'desk-nameplate': { category: 'names', use: '辦公桌、會議桌上的姓名牌', keywords: ['名牌', '立牌', '職稱', '桌牌'] },
   'figure-gift-box': { category: 'gifts', use: '把小人裝起來送人的禮盒', keywords: ['禮物', '盒子', '抽屜', 'gift'] },
   'hide-figure': { category: 'gifts', use: '藏在家裡角落的小公仔', keywords: ['公仔', '小人', '擺飾', 'figure'] },
+  'flame-buddy': { category: 'gifts', use: '原創的小火焰公仔，和躲貓貓小人一起擺', keywords: ['火焰', '火苗', '公仔', '擺飾', '小火', 'flame'] },
   'maze-box': { category: 'gifts', use: '要走出迷宮才打得開的禮物盒', keywords: ['禮物', '機關', '謎題', '紅包', 'puzzle'] },
   'cube-puzzle': { category: 'gifts', use: '送人的立體拼圖，附收納盒', keywords: ['拼圖', '益智', '玩具', 'puzzle'] },
   'desk-calendar': { category: 'gifts', use: '桌上的萬年曆擺飾', keywords: ['日曆', '月曆', '桌曆', 'calendar'] },
@@ -48,6 +49,7 @@ export const CATALOG: Record<string, CatalogEntry> = {
   'wall-hook': { category: 'storage', use: '貼牆或鎖牆的掛勾', keywords: ['掛勾', '牆', '鑰匙', 'hook'] },
   'cable-clip': { category: 'storage', use: '桌邊整理電線', keywords: ['電線', '理線', '充電線', 'cable'] },
   lithophane: { category: 'images', use: '照片做成背光燈片', keywords: ['照片', '燈', '夜燈', 'lithophane'] },
+  'art-relief': { category: 'images', use: '圖片做成分層換色的多色浮雕畫、杯墊、掛飾', keywords: ['浮雕', '多色', '換色', '分層', '藝術', '海浪', '高度圖', 'relief', 'hueforge'] },
   'image-outline': { category: 'images', use: 'Logo、剪影做成鑰匙圈或餅乾模', keywords: ['鑰匙圈', 'logo', '剪影', '餅乾模', 'svg', 'png'] },
   'mesh-prep': { category: 'images', use: '整理別處下載或 AI 生成的模型', keywords: ['stl', 'obj', 'glb', '修復', '匯入', '底座'] },
 };

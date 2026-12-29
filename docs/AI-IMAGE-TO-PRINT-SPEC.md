@@ -1,0 +1,232 @@
+# AI Image-to-Print 開發規格
+
+版本：v0.1（提案）  
+專案：[parametric-3d](https://github.com/kennyHuang1110/parametric-3d)  
+建議存放：`docs/AI-IMAGE-TO-PRINT-SPEC.md`
+
+## 1. 目標與範圍
+
+整合 Google Gemini Nano Banana 圖片生成能力與既有參數化建模工具，讓使用者從文字或照片產生可列印的藝術浮雕、鑰匙圈、名牌、盒蓋及多色藝術畫。優先保留圖案精緻度，減少不必要的換料、空駛及細碎走線。
+
+沿用 Next.js、TypeScript、Three.js、Manifold WASM、Worker、IndexedDB 及既有 STL／3MF 匯出能力。不新增 Python 後端、第二套 CAD 核心、完整切片器、會員或金流。預設印表機為 Bambu Lab A2L，實際尺寸限制沿用既有印表機設定。
+
+本規格依前次討論整理；尚未重新檢查最新 Git commit 或逐檔確認實作，以下路徑及介面均為建議，開發前須盤點既有模組，避免重複開發。
+
+## 2. 系統架構
+
+```mermaid
+flowchart TD
+    A[文字描述] --> B[Gemini 圖片 API]
+    C[本機圖片匯入] --> D[影像前處理]
+    B --> D
+    D --> E[高度圖及色階量化]
+    E --> F[分層換色及幾何生成]
+    F --> G[既有 Geometry Worker]
+    G --> H[Three.js 預覽及列印檢查]
+    H --> I[STL / 3MF / 換色高度表]
+    I --> J[Bambu Studio / A2L]
+```
+
+無 API Key 或離線時，本機圖片匯入與既有建模功能仍須可用。
+
+## 3. 功能需求
+
+### AI-01 AI 圖片工作室
+
+建議路由 `/ai`，提供文字生圖、參考圖片修改、重新生成、版本歷史及 PNG 匯出。支援 1:1、2:1、1:2、4:3、3:4 比例（依供應商能力調整）。模型 ID 可設定，不硬編碼未驗證的型號。API Key 僅存於伺服器環境變數；若部署為純靜態網站，先保留手動匯入流程，API 功能另行部署。
+
+內建提示詞模板：藝術浮雕、剪影線稿、灰階高度圖、客製吊牌、多色藝術畫、浮雕燈片。
+
+提示詞範例：
+
+> 生成正面正交視角的日式海浪灰階高度圖，黑色最低、白色最高，無投影、反光或透視變形，保留浪花紋路，避免細碎孤立線條，比例 2:1，適合 FDM 浮雕建模。
+
+AI 圖片不是經驗證的深度資料；須經使用者預覽及幾何檢查。
+
+### AI-02 影像前處理
+
+| 功能 | 要求 |
+|---|---|
+| 亮度、對比、Gamma、反相 | 即時預覽、可復原 |
+| 平滑、銳化 | 可獨立調整 |
+| 去背、裁切 | 明確定義透明區域的處理方式 |
+| 色階量化 | 2～32 級，受可用高度級數限制 |
+| 最小特徵寬度 | 依模型實際尺寸及線寬計算 |
+| 小區域過濾 | 合併或移除，須可預覽差異 |
+
+原始圖片不可被覆蓋；保存處理參數，相同輸入及參數應產生相同幾何。高成本處理移至 Worker，支援取消與進度回報。
+
+### AI-03 藝術浮雕模板
+
+新增 `art-relief`，與背光浮雕燈片區分。
+
+| 參數 | 建議初始值／範圍 |
+|---|---|
+| 模型寬度 | 90 mm，可調 40～300 mm |
+| 高度 | 依圖片比例，可自訂 |
+| 底板厚度 | 1.2 mm，可調 0.8～3.2 mm |
+| 浮雕深度 | 1.6 mm，可調 0.4～4 mm |
+| 噴嘴 | 0.2／0.4／0.6 mm，預設 0.4 mm |
+| 層高 | 0.08／0.12／0.16／0.20 mm，須符合噴嘴設定 |
+| 首層高度 | 依切片設定，獨立參數 |
+| 耗材 | 2～4 色 |
+| 最小特徵 | 初始建議為噴嘴直徑 × 1.2，依實際線寬修正 |
+
+提供原圖、灰階圖、高度圖、3D 預覽、剖面及換色表。厚度與高度須對齊首層及後續層高；不得默默修改使用者指定的換色位置。
+
+### AI-04 多色疊層引擎
+
+1. 雙色輪廓：底板加凸起圖案，適合 Logo、名牌、鑰匙圈。
+2. 高度分層：每一高度區間僅使用指定耗材，避免同層多色。
+3. Filament Painting：利用耗材厚度與透光特性模擬疊色，類似 HueForge。
+
+幾何須封閉、無體積重疊、上層有下層支撐。STL 匯出聯集實體；3MF 保留色彩部件及群組，並驗證 Bambu Studio 實際相容性。另輸出換色層號與 Z 高度表，作為切片器不保留換色設定時的備援。
+
+單向 N 色分層的理想顏色切換次數為 N−1；切片器可能另計初始載料等操作，驗收時須區分。首層高度與一般層高不同時，層頂高度為 `firstLayerHeight + (n-1)*layerHeight`（n 從 1 起算）。
+
+### AI-05 耗材資料庫及透光模擬
+
+本機設定檔支援 Bambu Lab、eSUN、自訂耗材。不得以品牌或色名推定精確透光率。
+
+```typescript
+interface FilamentProfile {
+  id: string;
+  brand: string;
+  name: string;
+  material: 'PLA' | 'PETG' | 'ABS' | 'ASA' | 'TPU';
+  color: string;
+  density: number; // g/cm³
+  transmissionDistanceMm?: number;
+  calibrationSamples?: {
+    thicknessMm: number;
+    measuredColor: string;
+  }[];
+}
+```
+
+提供厚度校準試片及實測色彩輸入。未校準時須標示近似預覽；不得宣稱實物色彩完全一致。
+
+### AI-06 列印複雜度最佳化
+
+針對先前海浪浮雕案例（外牆、空駛、內部實心填充合計約 62.8% 時間），除了減少換料，也需降低不必要的路徑複雜度。
+
+| 指標 | 處理方式 |
+|---|---|
+| 細碎輪廓、獨立島嶼 | 分層統計、可選合併 |
+| 過細線條 | 依線寬標記 |
+| 輪廓總長 | 分層統計 |
+| 填縫風險 | 標記狹窄區域 |
+| 三角面數 | 可選幾何簡化，保持封閉性 |
+| 換色次數 | 依高度計畫推算 |
+| 懸空區域 | 上下層投影檢查 |
+
+三種模式：精緻優先（預設、不自動犧牲細節）、平衡、快速列印。最佳化前後並排預覽，提供差異圖與指標；使用者確認後才套用。三角面數不等於切片路徑數，不可將複雜度指標宣稱為精確列印時間。
+
+## 4. 建議目錄
+
+```text
+app/ai/page.tsx
+app/api/ai/image/route.ts
+components/ai/{PromptEditor,ImageEditor,HeightmapPreview,FilamentSelector,LayerEditor,QualityComparison}.tsx
+lib/ai/{provider,gemini,prompts,types}.ts
+lib/image/{preprocess,heightmap,quantize,simplify}.ts
+lib/relief/{build,layer-plan,filament-optics,complexity}.ts
+templates/art-relief/
+config/filaments.json
+tests/unit/
+tests/e2e/
+docs/AI-IMAGE-TO-PRINT-SPEC.md
+```
+
+實作前核對現有目錄、模板註冊、Worker 協定、專案檔 schema 及匯出器，優先擴充既有介面。專案檔需版本化並維持向後相容；不得保存 API Key。
+
+## 5. 安全與資源限制
+
+- SEC-01：API Key 不得進入前端 Bundle、Git、localStorage、專案檔或日誌。
+- SEC-02：驗證實際圖片格式、MIME、檔案大小及解碼後像素數，限制記憶體及幾何面數。
+- SEC-03：禁止任意遠端 URL 抓圖，避免 SSRF。
+- SEC-04：API 逾時、速率限制、費用上限；公開部署須有存取控制，避免 API 額度遭濫用。
+- SEC-05：不得執行 AI 生成的任意程式碼；SVG 如納入支援，須移除腳本、事件及外部資源。
+- SEC-06：圖片傳送至 Google 前取得使用者同意，告知資料會離開本機。
+- SEC-07：API 失敗不得影響離線建模；錯誤訊息不得洩漏憑證。
+
+## 6. 開發階段
+
+| 階段 | 交付內容 |
+|---|---|
+| Phase 0 | 盤點既有程式、確認相容性及測試基準 |
+| Phase 1 | 本機圖片轉藝術浮雕、高度量化、分層換色、STL／3MF |
+| Phase 2 | Nano Banana API、提示詞模板、圖片修改、版本歷史 |
+| Phase 3 | 最小特徵檢查、複雜度分析、最佳化前後比較 |
+| Phase 4 | 耗材校準、透光模擬、自動色階與換色計畫 |
+| Phase 5 | 鑰匙圈、盒蓋、杯墊、名牌及自由設計整合 |
+
+各階段獨立驗收，先完成 Image-to-Relief 再接 AI API。
+
+## 7. 驗收標準
+
+- [ ] 無 API Key 仍可正常使用所有既有功能。
+- [ ] AI 圖片及本機圖片均可轉為藝術浮雕。
+- [ ] 相同圖片與參數生成相同幾何。
+- [ ] 支援雙色、三色、四色單向高度分層。
+- [ ] 雙色模型以一次實際顏色切換為目標。
+- [ ] 首層與一般層高不同時，換色高度及層號仍正確。
+- [ ] 匯出模型通過封閉實體、成型範圍及支撐檢查。
+- [ ] Bambu Studio 正常開啟 STL／3MF 並切片，驗證色彩部件與換色表。
+- [ ] 最佳化前後可比較，原始圖片及模型可復原。
+- [ ] 專案可儲存、重新開啟，舊版專案仍可載入。
+- [ ] Worker 支援取消，重算不長時間阻塞主執行緒。
+- [ ] 通過既有單元及 E2E 回歸測試。
+- [ ] 驗證 API 失敗、超大圖片、無效格式、速率限制及憑證保護。
+- [ ] A2L 實印海浪、森林、人像三種作品，記錄時間、耗材、換色次數及細節品質。
+
+## 8. 非目標
+
+不做 AI 任意 3D Mesh 生成、自動控制印表機、完整切片器、第二套 CAD 核心、Python 微服務、會員、金流、雲端模型儲存或強制 Gemini 依賴。
+
+## 9. 參考與限制
+
+- [專案 GitHub](https://github.com/kennyHuang1110/parametric-3d)
+- [既有 SPEC.md](https://github.com/kennyHuang1110/parametric-3d/blob/main/docs/SPEC.md)
+- [Gemini 圖片生成官方文件](https://ai.google.dev/gemini-api/docs/image-generation)
+
+本文件為開發提案，未修改 GitHub、未執行程式測試。實際 API 型號、部署方式、3MF 換色相容性及耗材光學效果須於開發階段確認。
+
+## 10. 實作狀態
+
+以下是實際做完並驗證過的部分；各階段的勾選以這裡為準。
+
+### Phase 0 盤點（2026-12-28，基準 `bdfe79d`）
+
+| 規格項目 | 既有模組 | 處理方式 |
+|---|---|---|
+| 圖片參數、解碼、縮圖 | `p.image`（`lib/template.ts`）、Worker 的 `decodeImage`、`components/ParamPanel.tsx` | 沿用；圖片以 PNG data URL 存在參數值，原圖不覆蓋 |
+| 等高線、色階量化 | `lib/image.ts`（`traceContours`、`quantize`） | 沿用 `traceContours` |
+| 層高換算、依高度切色 | `lib/studio/colors.ts`（自由設計用） | 浮雕模板自己的層計畫在 `lib/relief/plan.ts`，公式相同 |
+| 3MF 色彩部件 | `lib/export/threemf.ts`（同一 `object` 的部件組成一件） | 沿用，無需修改 |
+| 列印檢查、估重、各色用量 | `lib/analysis.ts`、`lib/issues.ts`、`lib/filament.ts` | 沿用；薄壁檢查加上「相疊部件視為同一實體」 |
+| 背光燈片 | `templates/lithophane` | 不動；`art-relief` 是另一個模板 |
+| 專案檔 schema | 模板參數值即專案內容 | 沒有改 schema，舊設定照常載入 |
+
+規格第 4 節建議的 `lib/image/` 目錄與既有的 `lib/image.ts` 同名，改放 `lib/relief/` 與 `lib/image-guard.ts`。
+
+### Phase 1 本機圖片轉藝術浮雕（完成）
+
+| 項目 | 內容 | 位置 |
+|---|---|---|
+| AI-02 影像前處理 | 亮度、對比、Gamma、反相、平滑、銳化、透明處理（當最低／挖掉）、置中裁切、小區域過濾；純函式，相同輸入相同結果 | `lib/relief/field.ts` |
+| AI-03 藝術浮雕模板 | `art-relief`：寬 40–300 mm、底板 0.8–3.2 mm、浮雕 0.4–4 mm、色階 2–32 級、噴嘴 0.2／0.4／0.6、層高 0.08–0.20、首層高度獨立、2–4 色 | `templates/art-relief/` |
+| 層高對齊 | 底板與浮雕厚度對齊層頂並在提醒中說明；色階超過可用層數時改用層數 + 1 並說明；噴嘴與層高不相容時拒絕並說出可用範圍 | `lib/relief/plan.ts` |
+| AI-04 雙色輪廓、高度分層 | 每一級是一個平台，上一級的輪廓一定在下一級之內（每層都有支撐）；依高度切成各色部件，部件共面不重疊，每層只有一色；N 色換色 N−1 次 | `lib/relief/build.ts` |
+| 換色位置 | 自動：底板一色、浮雕平均分。手動：不在層界上的高度照使用者輸入保留，提醒並指出最近的層，不自動修改 | `lib/relief/plan.ts` |
+| 換色表 | 檢查分頁列出次序、Z 高度、起始層號、顏色，可下載 CSV | `components/ChangeTable.tsx` |
+| 預覽 | 原圖、調整後灰階、依線材上色的高度圖、中間橫切剖面；3D 預覽沿用 | `components/ReliefPreview.tsx` |
+| 匯出 | 3MF 每色一個部件、同一件；STL 先聯集成單一封閉實體 | Worker `mergeParts` |
+| SEC-02 圖片檢查 | 依檔案內容判斷格式（不看副檔名）、檔案上限 25 MB、解碼像素上限 5000 萬；模板圖片與工具照片兩個入口都套用 | `lib/image-guard.ts` |
+| 最小特徵（先行） | 小於噴嘴 × 1.2 見方的孤島與小孔計數並提醒 | `templates/art-relief/` |
+
+測試：`tests/unit/relief.mjs`（44 項）、`tests/e2e/relief.mjs`（23 項）。
+
+Phase 1 尚未涵蓋、留給後續階段的：Filament Painting 與透光模擬（Phase 4）、複雜度指標與最佳化前後比較（Phase 3）、去背（目前只處理圖片本身的透明度）、Worker 取消與進度回報（目前沿用既有的「只算最新一次」排隊機制，預設圖 0.2 秒、32 級約 0.8 秒）、Gemini API（Phase 2）。
+
+第 7 節驗收標準中已可勾選的：本機圖片轉浮雕、相同輸入相同幾何、雙／三／四色單向分層、雙色一次換色、首層與層高不同時的層號、封閉實體與成型範圍與支撐檢查、舊設定可載入、既有回歸測試。Bambu Studio 實際開檔切片與 A2L 實印三種作品尚未做，需要人工驗證。

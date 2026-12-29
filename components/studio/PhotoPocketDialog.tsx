@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GrayImage } from '@/lib/image';
+import { checkImageFile, HEAD_BYTES } from '@/lib/image-guard';
 import { fitBin, findSheet, PAPERS, quarterTurn, rectify, traceTool, type Pt, type Quad } from '@/lib/photo-trace';
 import { makeBody, SWEEP_DEFAULTS, type Body } from '@/lib/studio/types';
 
@@ -10,6 +11,8 @@ const MAX_SIDE = 1400;
 const CORNER_NAMES = ['左上', '右上', '右下', '左下'];
 
 async function decode(file: File): Promise<{ img: GrayImage; url: string }> {
+  const verdict = checkImageFile(file, new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer()));
+  if (!verdict.ok) throw new Error(verdict.error);
   const bmp = await createImageBitmap(file);
   const k = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
   const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));

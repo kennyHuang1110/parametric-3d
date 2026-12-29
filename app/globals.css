@@ -1020,3 +1020,19 @@ details.advanced > summary, details.param-group > summary, .print-settings > sum
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .card:hover, .fav:hover, .recent li:hover, .library-head .studio-link:hover { transform: none; }
 }
+
+/* Art relief: picture preview in the parameter pane, change table in the check pane. */
+.relief-preview { margin: 10px 0 14px; display: grid; gap: 6px; }
+.relief-tabs { display: flex; gap: 4px; }
+.relief-tabs button { flex: 1; padding: 4px 8px; font-size: 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+.relief-tabs button.on { background: var(--panel-2); color: var(--text); border-color: var(--accent); }
+.relief-canvas { width: 100%; height: auto; max-height: 260px; object-fit: contain; border: 1px solid var(--line); border-radius: 8px; image-rendering: auto; background: repeating-conic-gradient(rgba(127, 127, 127, 0.18) 0% 25%, transparent 0% 50%) 50% / 14px 14px; }
+.relief-profile { width: 100%; height: 54px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
+.change-table { margin: 0 0 14px; }
+.change-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.change-head h2 { margin: 0 auto 0 0; }
+.change-table table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.change-table th, .change-table td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.change-table th { color: var(--muted); font-weight: 500; }
+.change-table .swatch-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--line); margin-right: 4px; vertical-align: baseline; }
+.change-table .help { display: block; margin-top: 6px; }

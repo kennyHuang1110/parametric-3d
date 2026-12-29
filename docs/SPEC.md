@@ -335,7 +335,7 @@ Preset 名稱就是檔名：最多 60 字，不能有 `\ / : * ? " < > | %`，�
 | 32 | 多色：依部件分色、依高度換色（對齊列印層、建議高度、預覽分段與換色線、層號表、匯出時按高度切成部件）；部件重疊檢查 | 完成 |
 | 33 | 專案檔可攜：存檔時打包匯入的模型檔（base64，依 SHA-256 驗證），開啟時先還原到 IndexedDB；乾淨瀏覽器實測改姓名、換浮雕圖後分件一致 | 完成 |
 | 34 | 自由設計批次客製：CSV 設定變數（數字或公式）、文字物件、檔名；先逐列建模檢查（公式錯誤、文字超出、成型範圍），再打包；文字超出檢查也加進時間軸 | 完成 |
-| 35 | 測試進 repo（`tests/unit` 55 套、`tests/e2e` 52 套，node 直接載入 .ts）；印表機選擇在模板頁與自由設計共用（`lib/printers.ts`，localStorage `p3d:printer`，找不到時提示並用預設）；開發規劃見 `docs/ROADMAP.md` | 完成 |
+| 35 | 測試進 repo（`tests/unit` 57 套、`tests/e2e` 54 套，node 直接載入 .ts）；印表機選擇在模板頁與自由設計共用（`lib/printers.ts`，localStorage `p3d:printer`，找不到時提示並用預設）；開發規劃見 `docs/ROADMAP.md` | 完成 |
 | 36 | 匯出閘門（`lib/studio/export-gate.ts`）：自由設計的匯出按鈕和批次客製用同一條規則——計算中（含排隊中的新版本）、建模失敗、只預覽到某步、公式錯誤、某一步出錯、模型是空的都擋下並說明原因；步驟提醒與超出成型範圍只提示。建模佇列回報「後面還有新請求」，舊結果不再被當成已完成 | 完成 |
 | 37 | 列印物件（`lib/studio/objects.ts`）：專案多一個 `objects: {id, name}[]`，每個「加上」的物件可以指定屬於哪一件（側欄「列印物件」，新建、改名、移回預設；沒人用的自動移除）。Worker 給每個部件 `object`（鍵，帶 id）和 `objectName`，3MF 一件一個 build item（同名也分開），依高度換色先分件再切段，成型範圍逐件檢查並列出超出的件，時間軸顯示件名標籤。舊專案沒有 `objects` 時全部在預設的「模型」裡 | 完成 |
 | 38 | 批次欄位防錯：`batchColumns` 回報衝突（文字物件和變數同名、兩個文字物件同名、名稱和檔名欄位撞名），批次視窗列出並停用範本與檢查，`parseStudioBatch` 拒絕，不再默默略過 | 完成 |
@@ -359,6 +359,8 @@ Preset 名稱就是檔名：最多 60 字，不能有 `\ / : * ? " < > | %`，�
 | 56 | 模板第二批（ROADMAP 第 5 節）：`lib/qr.ts`（`qrMatrix` 以 qrcode-generator 編碼、UTF-8；`qrRuns` 把每列相連的深色格併成長條）、`qr-plate`（留白、說明文字、吊孔都在留白之外；每格 < 1.2 mm 發 `qr.small-modules` 提醒）、`nfc-tag`（晶片槽＋凹階＋齊平封蓋，字在封蓋上）、`electronics-enclosure`（依孔距與偏移放四根帶導孔的固定柱、−X 面接頭孔、帶卡緣與散熱槽的上蓋；孔距或高度不合理由 `validate` 擋下）、`desiccant-box`（四壁與上蓋直槽，只切牆不切內部）、`spool-desiccant`（筒身比孔徑小 1 mm、45° 倒角的外擴上緣、可開濕度計孔的壓入上蓋，卡緣 1.6 mm）。新增相依：`qrcode-generator`（執行期，MIT）、`jsqr`（僅測試，Apache-2.0）。模板庫共 27 個。驗收見 `tests/unit/batch2.mjs`（從幾何逐格取樣再解碼回原文，含中文；晶片、封蓋、上蓋實際放入不相撞；每條透氣槽寬等於設定值）、`tests/e2e/batch2.mjs`（俯視截圖直接掃出內容）。未做：NFC 寫入、外殼的螺絲鎖蓋與多個開孔、實際掃描與列印 | 完成，待實際列印 |
 | 57 | 複驗回饋（9f227ee）：自由設計的模板物件帶回排版提示——`SceneDeps.template` 可回傳 `{ solid, notes }`，`lib/studio/build.ts` 以和網格快取相同的鍵另存提示（不含物件 ID），使用時綁上 `bodyId` 成為 `SceneOut.issues: BodyNote[]`，非資訊級同時寫成該步的提醒；隱藏的物件不回報。自由設計批次把 error 級提示算成錯誤列。`components/ExportConfirm.tsx`：有 error 級提示時匯出前詢問（模板頁與自由設計）。試用加粗在「保留」前不寫入 localStorage。批次視窗可單獨下載報表。`TextLayout.glyphChars` 記錄每個有筆畫的字在原文的位置，`text.merged` 寫出是哪兩個字並帶 `range` 供輸入框反白。驗收見 `tests/unit/studionotes.mjs`、`tests/e2e/verdicts.mjs` | 完成 |
 | 58 | 視覺更新：`app/globals.css` 末段以同名選擇器覆寫色彩、字體、圓角、陰影、毛玻璃與過場；不改任何尺寸與版面規則（layout、uiux、library、palette、showcase 測試不變即通過）；`prefers-reduced-motion` 時關閉動畫與位移 | 完成 |
+| 59 | `flame-buddy`（小火苗，原創造型）：水滴輪廓旋轉成身體；火舌是沿彎曲路徑、半徑遞減的球串逐段取凸包（以種子決定彎向與高低，尖端半徑不小於約 1 mm）；內焰是往前推的較小水滴，從外焰挖掉後自成一個部件；五官是貼在正面曲面上的球串，減去身體後只留凸出的部分並濾掉碎屑。模板庫共 28 個。驗收見 `tests/unit/flame.mjs`（各部件封閉不重疊、臉與碟子貼著身體、逐層檢查懸空小於 45°、形狀編號 1–12 × 火舌 3／5／7）、`tests/e2e/flame.mjs`。預設值在列印檢查下仍有提醒：外焰包著內焰的邊緣是薄的（多色嵌合的結果）、五官線條細 | 完成，待實際列印 |
+| 60 | `art-relief`（藝術浮雕，`docs/AI-IMAGE-TO-PRINT-SPEC.md` Phase 1）：圖片經 `lib/relief/field.ts`（裁切、重取樣、亮度／對比／Gamma／反相、平滑、銳化、透明處理）成為高度場；`lib/relief/plan.ts` 把底板與浮雕對齊層頂（第 n 層頂 = 首層 + (n−1) × 層高）、決定各級高度與換色位置（手動高度不在層界時保留並提醒）；`lib/relief/build.ts` 逐級描輪廓、與下一級取交集後擠出，再依高度併成各色部件（共面不重疊）。換色表由 `relief.change` 提醒帶出（`components/ChangeTable.tsx`，可下載 CSV），圖片預覽見 `components/ReliefPreview.tsx`。模板旗標 `mergeStl`：STL 匯出先由 Worker `mergeParts` 聯集，薄壁檢查把相疊部件視為同一實體（`CheckOptions.joined`）。圖片檔案先經 `lib/image-guard.ts` 檢查內容格式、大小與像素數。模板庫共 29 個。驗收見 `tests/unit/relief.mjs`、`tests/e2e/relief.mjs` | 完成 |
 
 ## 風險
 

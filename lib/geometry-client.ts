@@ -133,6 +133,11 @@ export function bandParts(parts: BandInput[], plan: ColorPlan): Promise<MeshPart
   return call<MeshPart[]>((a) => a.bandParts(parts.map((p) => ({ positions: p.positions.slice(), indices: p.indices.slice(), object: p.object, objectName: p.objectName })), plan));
 }
 
+/** Parts joined into one solid, for a single-colour STL (copies are sent: the caller keeps its parts). */
+export function mergeParts(parts: BandInput[], name: string): Promise<MeshPart> {
+  return call<MeshPart>((a) => a.mergeParts(parts.map((p) => ({ positions: p.positions.slice(), indices: p.indices.slice() })), name));
+}
+
 /** One-off scene build that leaves the preview's cached mesh alone (studio batch). */
 export function buildSceneOnce(project: Project): Promise<SceneResult> {
   return call<SceneResult>((a) => a.buildScene(project, null, { cache: false }));

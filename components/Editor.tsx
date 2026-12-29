@@ -5,6 +5,8 @@ import { colorKeys, sameColor, schemeOf } from '@/lib/swatches';
 import ColorCompare from './ColorCompare';
 import CheckWalk from './CheckWalk';
 import LayoutNotes from './LayoutNotes';
+import ChangeTable from './ChangeTable';
+import ReliefPreview from './ReliefPreview';
 import ExportConfirm from './ExportConfirm';
 import { worstLevel, type Note } from '@/lib/notes';
 import { issueText, orderIssues, stepIssue } from '@/lib/issues';
@@ -12,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { getTemplate } from '@/templates';
 import { defaultValues, normalizeValues, type ParamValue, type Values } from '@/lib/template';
-import { analyzeBuild, createBuilder } from '@/lib/geometry-client';
+import { analyzeBuild, createBuilder, mergeParts } from '@/lib/geometry-client';
 import { objectSizes, type AnalysisResult, type BuildStats, type MeshPart } from '@/lib/geometry-types';
 import { normalizePrint, type PrintSettings } from '@/lib/estimate';
 import { hashValues, safeFileName } from '@/lib/names';
@@ -225,7 +227,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
     if (!buildId) return;
     let stale = false;
     const t = setTimeout(() => {
-      analyzeBuild(buildId, { overhangDeg, minWall, minRing })
+      analyzeBuild(buildId, { overhangDeg, minWall, minRing, joined: !!template.mergeStl })
         .then((a) => {
           if (a && !stale) setAnalysis(a);
         })
@@ -337,6 +339,15 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   const exportStl = (only?: MeshPart) => {
     if (!parts.length) return;
     const list = only ? [only] : parts;
+    if (!only && template.mergeStl && parts.length > 1) {
+      // Colour bands share faces: a single-colour STL is the bands joined into one closed solid.
+      const name = baseName;
+      mergeParts(parts, template.name).then(
+        (merged) => downloadBlob(toBinaryStl([merged]), `${name}.stl`),
+        (e) => setPartMsg(`STL 合併失敗：${e instanceof Error ? e.message : String(e)}`),
+      );
+      return;
+    }
     downloadBlob(toBinaryStl(list), only ? `${baseName}-${safeFileName(only.name)}.stl` : `${baseName}.stl`);
   };
   const export3mf = () => {
@@ -355,6 +366,8 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
     setFocus({ center: it.center, min: it.min, max: it.max, key: Date.now() });
   };
   const layoutWarnings = issues.filter((n) => n.level !== 'info');
+  // The change table has its own section: its rows are not repeated in the banner.
+  const bannerNotes = useMemo(() => { const table = new Set(issues.filter((n) => n.code === 'relief.change').map((n) => n.text)); return notes.filter((t) => !table.has(t)); }, [notes, issues]);
   const fieldLabels = useMemo(() => Object.fromEntries(Object.entries(template.params).map(([k, d]) => [k, d.label])), [template.params]);
   const goNote = (n: Note) => {
     if (!n.field) return;
@@ -477,6 +490,8 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
             onChangeMany={applyColors}
             reveal={reveal}
             afterQuick={
+              <>
+                {templateId === 'art-relief' && <ReliefPreview values={values} />}
               <ColorCompare
                 templateId={templateId}
                 schema={template.params}
@@ -485,6 +500,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
                 getCanvas={() => stageRef.current?.querySelector('canvas')}
                 onUndo={colorUndos > 0 ? undoColors : undefined}
               />
+              </>
             }
             quick={template.quick}
             colorPair={template.colorPair}
@@ -492,8 +508,10 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           />
         </aside>
         <aside className="pane pane-check" aria-label="檢查" {...panes.register('check')}>
+          <ChangeTable notes={issues} fileName={baseName} />
           <LayoutNotes
-            notes={issues}
+            notes={issues.filter((n) => n.code !== 'relief.change')}
+            title={templateId === 'art-relief' ? '圖片與分層' : undefined}
             labels={fieldLabels}
             onGo={goNote}
             offer={offer}
@@ -600,9 +618,9 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
               {error}（預覽顯示的是上一個有效結果）
             </div>
           )}
-          {!error && !overBed && notes.length > 0 && (
+          {!error && !overBed && bannerNotes.length > 0 && (
             <div className={`banner ${layoutWarnings.length ? 'banner-warn' : 'banner-info'} model-notes`} role="status" data-level={worstLevel(issues) ?? 'info'}>
-              {notes.join('；')}
+              {bannerNotes.join('；')}
             </div>
           )}
           {!error && overBed && (

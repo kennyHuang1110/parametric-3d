@@ -77,6 +77,8 @@ export interface GeometryApi {
   imageRegions(shape: ImageShape): Promise<ImageRegionsResult>;
   /** Parts cut into colour-by-height bands, one part per band. */
   bandParts(parts: BandInput[], plan: ColorPlan): Promise<MeshPart[]>;
+  /** Parts joined into one solid (single-colour STL of a model whose parts share faces). */
+  mergeParts(parts: BandInput[], name: string): Promise<MeshPart>;
 }
 
 /** What colour-by-height splitting needs from a part: its mesh and which print object it belongs to. */

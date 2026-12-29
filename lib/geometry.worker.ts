@@ -565,5 +565,26 @@ async function bandParts(parts: BandInput[], plan: ColorPlan): Promise<MeshPart[
   return Comlink.transfer(out, out.flatMap((p) => [p.positions.buffer, p.indices.buffer]));
 }
 
-const api: GeometryApi = { build, analyze, buildScene, imageRegions, bandParts };
+/** Parts joined into one solid: faces shared by neighbouring parts disappear, so an STL of it is one closed body. */
+async function mergeParts(parts: BandInput[], name: string): Promise<MeshPart> {
+  const { M, track } = await loadManifold();
+  let out: MeshPart | null = null;
+  let error: string | null = null;
+  const created = track(() => {
+    try {
+      const solids = parts.map((p) => M.Manifold.ofMesh(new M.Mesh({ numProp: 3, vertProperties: p.positions, triVerts: p.indices })));
+      const all = solids.length > 1 ? M.Manifold.union(solids) : solids[0];
+      if (all.status() !== 'NoError') throw new Error(`合併後幾何錯誤：${all.status()}`);
+      out = { name, color: '#cccccc', object: name, ...meshArrays(all), volume: all.volume(), area: all.surfaceArea() };
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+  });
+  freeAll(created);
+  if (error || !out) throw new Error(error ?? '合併失敗');
+  const done = out as MeshPart;
+  return Comlink.transfer(done, [done.positions.buffer, done.indices.buffer]);
+}
+
+const api: GeometryApi = { build, analyze, buildScene, imageRegions, bandParts, mergeParts };
 Comlink.expose(api);

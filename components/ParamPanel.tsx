@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { checkImageFile, HEAD_BYTES, pixelProblem } from '@/lib/image-guard';
 import { evaluate, isPlainNumber, type Vars } from '@/lib/expr';
 import { MAX_MESH_BYTES, putMesh } from '@/lib/mesh-store';
 import { MESH_EXTENSIONS } from '@/lib/mesh-import';
@@ -316,12 +317,18 @@ function MeshField({
  * stays small enough for presets and localStorage. SVG works via <img>.
  */
 async function imageFileToValue(file: File, maxSize: number, keepColor = false): Promise<string> {
+  // What the bytes really are, the file size and the pixel count, before anything is decoded.
+  const verdict = checkImageFile(file, new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer()));
+  if (!verdict.ok) throw new Error(verdict.error);
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
     const w0 = img.naturalWidth || 512, h0 = img.naturalHeight || 512;
+    // Formats whose header does not give the size (SVG, AVIF) are judged once decoded.
+    const tooBig = pixelProblem(w0, h0);
+    if (tooBig) throw new Error(tooBig);
     const s = Math.min(1, maxSize / Math.max(w0, h0));
     const w = Math.max(1, Math.round(w0 * s)), h = Math.max(1, Math.round(h0 * s));
     const canvas = document.createElement('canvas');
@@ -364,7 +371,6 @@ function ImageField({
   const load = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
-    if (!file.type.startsWith('image/')) return setError('請選擇圖片檔（PNG、JPG、SVG…）');
     try {
       onChange(await imageFileToValue(file, def.maxSize ?? 600, def.color));
     } catch (e) {

@@ -169,6 +169,8 @@ export interface Template<S extends ParamSchema = ParamSchema> {
   quick?: (keyof S & string)[];
   /** Two colour params that are usually changed together (plate + text): offers two-colour swatches. */
   colorPair?: [keyof S & string, keyof S & string];
+  /** The parts stack on shared faces (colour bands): a single-colour STL joins them into one solid first, and wall thickness is measured through the neighbouring part. */
+  mergeStl?: boolean;
   /** Return true when valid, or an error message for the panel. */
   validate?: (v: ValuesOf<S>) => true | string;
   /** Must be pure: same values → same geometry. */

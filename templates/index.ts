@@ -26,9 +26,11 @@ import nfcTag from './nfc-tag';
 import electronicsEnclosure from './electronics-enclosure';
 import desiccantBox from './desiccant-box';
 import spoolDesiccant from './spool-desiccant';
+import flameBuddy from './flame-buddy';
+import artRelief from './art-relief';
 
 /** Register new templates here. Order = order in the library. */
-export const templates: Template[] = [storageBox, gridfinityBin, gridfinityBaseplate, penHolder, nameTag, plateCoaster, leafKeyring, climbingHold, teamJersey, sportsMedal, qrPlate, nfcTag, electronicsEnclosure, desiccantBox, spoolDesiccant, wallHook, cableClip, deskCalendar, phoneStand, deskNameplate, hideFigure, figureGiftBox, mazeBox, cubePuzzle, lithophane, imageOutline, meshPrep] as unknown as Template[];
+export const templates: Template[] = [storageBox, gridfinityBin, gridfinityBaseplate, penHolder, nameTag, plateCoaster, leafKeyring, climbingHold, teamJersey, sportsMedal, qrPlate, nfcTag, electronicsEnclosure, desiccantBox, spoolDesiccant, wallHook, cableClip, deskCalendar, phoneStand, deskNameplate, hideFigure, flameBuddy, figureGiftBox, mazeBox, cubePuzzle, lithophane, artRelief, imageOutline, meshPrep] as unknown as Template[];
 
 export function getTemplate(id: string): Template | undefined {
   return templates.find((t) => t.id === id);

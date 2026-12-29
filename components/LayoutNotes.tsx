@@ -16,7 +16,10 @@ export default function LayoutNotes({
   onGo,
   offer,
   trial,
+  title = '文字排版',
 }: {
+  /** Heading of the section (the relief template's remarks are about the picture and the layers, not lettering). */
+  title?: string;
   /** `owner`: the body a remark belongs to (studio); `label`: its field's label when not in `labels`. */
   notes: (Note & { owner?: string; label?: string })[];
   /** Field labels by param key. */
@@ -29,8 +32,8 @@ export default function LayoutNotes({
 }) {
   if (!notes.length && !trial) return null;
   return (
-    <section className="layout-notes" aria-label="文字排版檢查">
-      <h2>文字排版</h2>
+    <section className="layout-notes" aria-label={`${title}檢查`}>
+      <h2>{title}</h2>
       {notes.length > 0 ? (
         <ul>
           {notes.map((n, i) => (
@@ -48,7 +51,7 @@ export default function LayoutNotes({
           ))}
         </ul>
       ) : (
-        <p className="help">目前沒有排版提醒。</p>
+        <p className="help">目前沒有{title === '文字排版' ? '排版' : ''}提醒。</p>
       )}
       {trial ? (
         <p className="layout-trial" role="status">

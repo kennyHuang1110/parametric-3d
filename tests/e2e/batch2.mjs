@@ -116,7 +116,7 @@ ok('spool: a gauge bigger than the bore blocks export', st.level === 'blocked' &
 await page.goto(base + '/', { waitUntil: 'networkidle0' });
 await page.waitForSelector('.cards .card');
 const lib = await page.$$eval('.cards:not(.designs-cards) > .card', (es) => es.map((e) => ({ id: e.dataset.template, cat: e.querySelector('.card-cat').innerText, img: !!e.querySelector('.thumb img') })));
-ok('library has 27 templates; the five are listed with thumbnails in their categories', lib.length === 27 && ['qr-plate', 'nfc-tag'].every((id) => lib.some((l) => l.id === id && l.cat === '名牌文字' && l.img)) && ['electronics-enclosure', 'desiccant-box', 'spool-desiccant'].every((id) => lib.some((l) => l.id === id && l.cat === '收納居家' && l.img)), String(lib.length));
+ok('library has 29 templates; the five are listed with thumbnails in their categories', lib.length === 29 && ['qr-plate', 'nfc-tag'].every((id) => lib.some((l) => l.id === id && l.cat === '名牌文字' && l.img)) && ['electronics-enclosure', 'desiccant-box', 'spool-desiccant'].every((id) => lib.some((l) => l.id === id && l.cat === '收納居家' && l.img)), String(lib.length));
 await page.type('.lib-search', '乾燥劑'); await sleep(300);
 ok('search 「乾燥劑」 finds both desiccant templates', (await page.$$eval('.cards:not(.designs-cards) > .card', (es) => es.map((e) => e.dataset.template))).sort().join() === 'desiccant-box,spool-desiccant');
 

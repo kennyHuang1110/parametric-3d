@@ -10,6 +10,12 @@ export interface CheckOptions {
   minWall: number;
   /** Least material (mm) left beside a hanging hole. */
   minRing?: number;
+  /**
+   * The parts are layers of one solid that meet on shared faces (colour bands):
+   * a wall is measured through the neighbouring part, so a thin band lying on
+   * the band below is not reported as a thin wall.
+   */
+  joined?: boolean;
 }
 
 export interface MeshLike {
@@ -177,6 +183,8 @@ const EPS = 1e-4;
 /** A downward face this close above another surface (or the bed) is supported. */
 const CONTACT = 0.05;
 /** Faces pointing down within 3° of straight down are flat ceilings (bridges). */
+/** Faces of two joined parts within this distance (mm) are the same face. */
+const JOIN = 0.005;
 const BRIDGE_NZ = Math.cos((3 * Math.PI) / 180);
 
 export function analyzeParts(parts: MeshLike[], opts: CheckOptions): PartAnalysis[] {
@@ -226,7 +234,10 @@ export function analyzeParts(parts: MeshLike[], opts: CheckOptions): PartAnalysi
       // Wall thickness: shoot inward (against the outward normal) and see how
       // soon the ray leaves the solid again. A wall exactly at minWall passes.
       const d = raycast(bvhs[pi], cx - nx * EPS, cy - ny * EPS, cz - nz * EPS, -nx, -ny, -nz, EPS, opts.minWall - 2 * EPS, t);
-      if (d < Infinity) {
+      // Joined parts: a face lying on another part's face is inside the solid, and a wall that ends on one
+      // carries on into that part. Either way this part alone does not give the wall's thickness.
+      const touches = (at: number) => bvhs.some((bvh, j) => j !== pi && raycast(bvh, cx, cy, cz, -nx, -ny, -nz, at - JOIN, at + JOIN, -1) < Infinity);
+      if (d < Infinity && !(opts.joined && (touches(0) || touches(d + EPS)))) {
         thin.push(t);
         thinDepth.push(d + EPS);
         thinArea += area;
