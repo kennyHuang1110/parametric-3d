@@ -1117,3 +1117,9 @@ details.advanced > summary, details.param-group > summary, .print-settings > sum
   .ai-body { grid-template-columns: minmax(0, 1fr); padding: 14px; }
   .library-head .ai-link { margin-left: 0; }
 }
+
+/* Art relief: what it is made into */
+.relief-uses { margin: 10px 0 4px; display: grid; gap: 6px; }
+.relief-uses-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.relief-uses-row button { padding: 4px 10px; font-size: 13px; }
+.relief-uses-label { color: #c9cfdb; font-size: 13px; margin-right: 2px; }

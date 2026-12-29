@@ -162,6 +162,8 @@ export interface Template<S extends ParamSchema = ParamSchema> {
   params: S;
   /** Fonts the worker must load before build (ids from lib/fonts.ts). */
   fonts?: string[];
+  /** When given and false for the values, the fonts are not loaded (and `text` must not be called). */
+  fontsIf?: (v: ValuesOf<S>) => boolean;
   /**
    * Quick customising: the params shown first (in this order); the rest go
    * under 進階設定. Without it every param shows in its group as before.

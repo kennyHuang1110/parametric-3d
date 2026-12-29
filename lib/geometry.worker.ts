@@ -210,9 +210,10 @@ async function build(templateId: string, input: Values, opts?: { cache?: boolean
 
   const { M, track } = await loadManifold();
 
+  const v = normalizeValues(template.params, input);
   const loaded = new Map<string, Font>();
   try {
-    for (const id of template.fonts ?? []) loaded.set(id, await loadFont(id));
+    if (!template.fontsIf || template.fontsIf(v as never)) for (const id of template.fonts ?? []) loaded.set(id, await loadFont(id));
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
@@ -222,7 +223,6 @@ async function build(templateId: string, input: Values, opts?: { cache?: boolean
     if (!font) throw new Error(`模板沒有在 fonts 宣告字型 ${id}`);
     return textToCrossSection(M, font, str, opts);
   };
-  const v = normalizeValues(template.params, input);
 
   const decoded: Record<string, GrayImage> = {};
   try {

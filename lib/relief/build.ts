@@ -11,6 +11,7 @@ import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import { traceContours } from '../image';
 import type { ReliefField } from './field';
 import type { ReliefPlan } from './plan';
+import type { ReliefExtras } from './shape';
 import { measureLevels, summarize, type Complexity, type LevelStats } from './complexity';
 
 export interface ReliefSize {
@@ -32,7 +33,7 @@ export interface ReliefBuild {
 }
 
 /** The region of each level, bottom up: regions[0] is the plate, regions[k] is where the relief reaches level k or higher. */
-export function levelRegions(M: ManifoldToplevel, f: ReliefField, size: ReliefSize, levels: number, speck: number, tinyArea = 0, clean = 0): { regions: CrossSection[]; dropped: number; tiny: number } {
+export function levelRegions(M: ManifoldToplevel, f: ReliefField, size: ReliefSize, levels: number, speck: number, tinyArea = 0, clean = 0, extras: ReliefExtras | null = null): { regions: CrossSection[]; dropped: number; tiny: number } {
   const dx = size.w / f.nx, dy = size.h / f.ny;
   const minPx = Math.max(0, speck) / (dx * dy), tinyPx = Math.max(0, tinyArea) / (dx * dy);
   let dropped = 0, tiny = 0;
@@ -68,7 +69,10 @@ export function levelRegions(M: ManifoldToplevel, f: ReliefField, size: ReliefSi
   };
   const rect = M.CrossSection.square([size.w, size.h], true);
   const cut = f.solid.some((v) => v < 0.5);
-  const plate = cut ? section(padded(f.solid), 0.5).intersect(rect) : rect;
+  // The picture shows inside the window; a shaped plate adds its frame, text strip and tab, and loses its hole.
+  const window = extras?.window ?? rect;
+  let plate = cut ? section(padded(f.solid), 0.5).intersect(window) : window;
+  if (extras) plate = plate.add(extras.fixed).subtract(extras.holes);
   tiny = 0;
   const masked = padded(cut ? f.height.map((v, i) => (f.solid[i] < 0.5 ? 0 : v)) : f.height);
   const regions: CrossSection[] = [plate];
@@ -83,14 +87,16 @@ export function levelRegions(M: ManifoldToplevel, f: ReliefField, size: ReliefSi
     r = r.intersect(regions[k - 1]);
     // Keeping inside the level below can leave slivers along its edge: opened once more (which only removes).
     if (clean > 0.01 && !r.isEmpty()) r = r.offset(-clean / 2, 'Round', 2, 12).offset(clean / 2, 'Round', 2, 12).intersect(regions[k - 1]);
+    // Frame and text stand at every level (after the clean-up, which would thin the letters).
+    if (extras) r = r.intersect(window).add(extras.raised).subtract(extras.holes).intersect(regions[k - 1]);
     regions.push(r.simplify(Math.min(dx, dy) * 0.02));
   }
   return { regions, dropped, tiny };
 }
 
 /** The stepped relief cut into its colour bands. */
-export function buildRelief(M: ManifoldToplevel, f: ReliefField, size: ReliefSize, plan: ReliefPlan, speck: number, tinyArea = 0, clean = 0, feature = 0.48): ReliefBuild {
-  const { regions, dropped, tiny } = levelRegions(M, f, size, plan.levels, speck, tinyArea, clean);
+export function buildRelief(M: ManifoldToplevel, f: ReliefField, size: ReliefSize, plan: ReliefPlan, speck: number, tinyArea = 0, clean = 0, feature = 0.48, extras: ReliefExtras | null = null): ReliefBuild {
+  const { regions, dropped, tiny } = levelRegions(M, f, size, plan.levels, speck, tinyArea, clean, extras);
   const measured = measureLevels(M, regions, plan, feature);
   // Slabs, bottom up: the plate, then one per level.
   const slabs = regions.map((region, k) => ({ region, z0: k === 0 ? 0 : plan.levelZ[k - 1], z1: plan.levelZ[k] }));

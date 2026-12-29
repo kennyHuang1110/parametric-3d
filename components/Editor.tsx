@@ -8,6 +8,8 @@ import LayoutNotes from './LayoutNotes';
 import { takeImage } from '@/lib/image-handoff';
 import ChangeTable from './ChangeTable';
 import ReliefPreview from './ReliefPreview';
+import ReliefUses from './ReliefUses';
+import { useOf } from '@/lib/relief/uses';
 import ComplexityPanel from './ComplexityPanel';
 import ExportConfirm from './ExportConfirm';
 import { worstLevel, type Note } from '@/lib/notes';
@@ -89,7 +91,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   const [values, setValues] = useState<Values>(() => defaultValues(template.params));
   const [loaded, setLoaded] = useState(false);
   // A picture brought from the AI page: the values from before it, until it is kept or put back.
-  const [handed, setHanded] = useState<Values | null>(null);
+  const [handed, setHanded] = useState<{ before: Values; use?: string } | null>(null);
   const [printerId, setPrinterId] = useState(PRINTERS[0].id);
   const [parts, setParts] = useState<MeshPart[]>([]);
   const [stats, setStats] = useState<BuildStats | null>(null);
@@ -142,8 +144,9 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
         const saved = store.get<Values>(valuesKey);
         const last = saved ? normalizeValues(template.params, saved) : defaultValues(template.params);
         if (picture) {
-          setValues(normalizeValues(template.params, { ...last, image: picture }));
-          setHanded(last);
+          const use = templateId === 'art-relief' ? useOf(picture.use) : undefined;
+          setValues(normalizeValues(template.params, { ...last, ...use?.patch(last), image: picture.image }));
+          setHanded({ before: last, use: use?.label });
         } else if (saved) setValues(last);
         const savedPreset = store.get<string>(presetKey);
         if (savedPreset && list.some((p) => p.name === savedPreset)) setPresetName(savedPreset);
@@ -503,6 +506,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
             reveal={reveal}
             afterQuick={
               <>
+                {templateId === 'art-relief' && <ReliefUses values={values} onApply={(next) => setValues(normalizeValues(template.params, next))} />}
                 {templateId === 'art-relief' && <ReliefPreview values={values} />}
               <ColorCompare
                 templateId={templateId}
@@ -623,9 +627,9 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
           )}
           {handed && (
             <div className="banner banner-info handed" role="status">
-              已帶入 AI 圖片，其他設定沿用上次的。
-              <button type="button" className="link" onClick={() => { setValues((v) => ({ ...v, image: handed.image })); setHanded(null); }}>
-                {handed.image ? '換回原本的圖片' : '不用這張圖片'}
+              已帶入 AI 圖片{handed.use ? `，並套用「${handed.use}」的尺寸和外形` : ''}，其他設定沿用上次的。
+              <button type="button" className="link" onClick={() => { setValues(handed.before); setHanded(null); }}>
+                {handed.before.image ? '換回原本的圖片' : '不用這張圖片'}
               </button>
               <button type="button" className="link" onClick={() => setHanded(null)}>
                 保留

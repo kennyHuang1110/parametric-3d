@@ -8,6 +8,7 @@ import { listVersions, removeVersion, saveVersion, type Version } from '@/lib/ai
 import { buildPrompt, promptOf, PROMPTS } from '@/lib/ai/prompts';
 import { cropBox, isCropped, MAX_PROMPT, PRICE_DATE, priceOf, PROVIDERS, RATIOS, REF_SIDE, type AiStatus, type ImageAnswer, type ImageRequest, type ProviderId, type RatioId, type SizeId } from '@/lib/ai/types';
 import { giveImage } from '@/lib/image-handoff';
+import { USES } from '@/lib/relief/uses';
 import { checkImageFile, HEAD_BYTES, pixelProblem } from '@/lib/image-guard';
 import { imageFileToValue } from '@/lib/image-load';
 import { useUiPref } from '@/lib/ui-prefs';
@@ -195,9 +196,9 @@ export default function AiStudio() {
     chooseReference({ blob: f, name: f.name });
   };
 
-  const send = async (v: Version, id: string, side: number) => {
+  const send = async (v: Version, id: string, side: number, use?: string) => {
     try {
-      giveImage(id, await imageFileToValue(v.blob, side));
+      giveImage(id, await imageFileToValue(v.blob, side), use);
       router.push(`/t/${id}`);
     } catch (e) {
       setError({ text: (e as Error).message || '圖片帶不過去' });
@@ -356,6 +357,12 @@ export default function AiStudio() {
                 <span className="ai-label">做成</span>
                 {[...TARGETS].sort((a, b) => Number(b.id === promptOf(shown.template).use) - Number(a.id === promptOf(shown.template).use)).map((x, i) => (
                   <button key={x.id} type="button" className={i ? 'secondary' : undefined} data-target={x.id} onClick={() => void send(shown, x.id, x.side)}>{x.label}</button>
+                ))}
+              </div>
+              <div className="ai-actions" role="group" aria-label="浮雕用途">
+                <span className="ai-label">浮雕做成</span>
+                {USES.filter((u) => u.id !== 'panel').map((u) => (
+                  <button key={u.id} type="button" className="secondary" data-use={u.id} title={u.help} onClick={() => void send(shown, 'art-relief', 800, u.id)}>{u.label}</button>
                 ))}
               </div>
               <div className="ai-actions">

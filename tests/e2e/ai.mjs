@@ -242,6 +242,19 @@ try {
   ok('the picture can be put back to what it was', (await image()) === '' && !(await page.$('.handed')));
   await page.reload({ waitUntil: 'networkidle0' });
   ok('it is brought in once, not again on reload', !(await page.$('.handed')));
+  // Straight into a use: the picture and the use's outline together, and both can be taken back.
+  const sizeBefore = await page.evaluate(() => JSON.parse(localStorage.getItem('p3d:values:art-relief')).width);
+  await page.goto(base + '/ai', { waitUntil: 'networkidle0' });
+  await page.waitForSelector('.ai-actions [data-use="keyring"]');
+  await page.click('.ai-actions [data-use="keyring"]');
+  await page.waitForSelector('.handed', { timeout: 20000 });
+  await sleep(800);
+  const kv = await page.evaluate(() => JSON.parse(localStorage.getItem('p3d:values:art-relief')));
+  ok('浮雕做成 鑰匙圈: the picture arrives with the key ring outline', (await page.$eval('.handed', (e) => e.innerText)).includes('鑰匙圈') && kv.width === 45 && kv.ring === 'tab' && kv.image.startsWith('data:image/png'));
+  await press('.handed button', '不用這張圖片');
+  await sleep(500);
+  const back = await page.evaluate(() => JSON.parse(localStorage.getItem('p3d:values:art-relief')));
+  ok('…and taking it back restores the size too', back.width === sizeBefore && back.ring === 'none' && back.image === '');
   // The two refusals the browser itself reports as failed loads were asked for above.
   const real = logs.filter((l) => !/Failed to load resource.*(402|499|504)/.test(l));
   ok('no console errors', real.length === 0, real.slice(0, 3).join(' | '));

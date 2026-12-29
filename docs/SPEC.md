@@ -335,7 +335,7 @@ Preset 名稱就是檔名：最多 60 字，不能有 `\ / : * ? " < > | %`，�
 | 32 | 多色：依部件分色、依高度換色（對齊列印層、建議高度、預覽分段與換色線、層號表、匯出時按高度切成部件）；部件重疊檢查 | 完成 |
 | 33 | 專案檔可攜：存檔時打包匯入的模型檔（base64，依 SHA-256 驗證），開啟時先還原到 IndexedDB；乾淨瀏覽器實測改姓名、換浮雕圖後分件一致 | 完成 |
 | 34 | 自由設計批次客製：CSV 設定變數（數字或公式）、文字物件、檔名；先逐列建模檢查（公式錯誤、文字超出、成型範圍），再打包；文字超出檢查也加進時間軸 | 完成 |
-| 35 | 測試進 repo（`tests/unit` 59 套、`tests/e2e` 57 套，node 直接載入 .ts）；印表機選擇在模板頁與自由設計共用（`lib/printers.ts`，localStorage `p3d:printer`，找不到時提示並用預設）；開發規劃見 `docs/ROADMAP.md` | 完成 |
+| 35 | 測試進 repo（`tests/unit` 60 套、`tests/e2e` 58 套，node 直接載入 .ts）；印表機選擇在模板頁與自由設計共用（`lib/printers.ts`，localStorage `p3d:printer`，找不到時提示並用預設）；開發規劃見 `docs/ROADMAP.md` | 完成 |
 | 36 | 匯出閘門（`lib/studio/export-gate.ts`）：自由設計的匯出按鈕和批次客製用同一條規則——計算中（含排隊中的新版本）、建模失敗、只預覽到某步、公式錯誤、某一步出錯、模型是空的都擋下並說明原因；步驟提醒與超出成型範圍只提示。建模佇列回報「後面還有新請求」，舊結果不再被當成已完成 | 完成 |
 | 37 | 列印物件（`lib/studio/objects.ts`）：專案多一個 `objects: {id, name}[]`，每個「加上」的物件可以指定屬於哪一件（側欄「列印物件」，新建、改名、移回預設；沒人用的自動移除）。Worker 給每個部件 `object`（鍵，帶 id）和 `objectName`，3MF 一件一個 build item（同名也分開），依高度換色先分件再切段，成型範圍逐件檢查並列出超出的件，時間軸顯示件名標籤。舊專案沒有 `objects` 時全部在預設的「模型」裡 | 完成 |
 | 38 | 批次欄位防錯：`batchColumns` 回報衝突（文字物件和變數同名、兩個文字物件同名、名稱和檔名欄位撞名），批次視窗列出並停用範本與檢查，`parseStudioBatch` 拒絕，不再默默略過 | 完成 |
@@ -364,6 +364,7 @@ Preset 名稱就是檔名：最多 60 字，不能有 `\ / : * ? " < > | %`，�
 | 61 | 藝術浮雕 Phase 3 與 API Key 設定：`lib/relief/complexity.ts` 逐級統計輪廓（孤島、孔、長度、細於最小特徵的線條、窄於最小特徵的縫隙、點數）並加總，由 `relief.complexity` 提醒帶出（`Note.rows` 放逐級表）；新參數 `clean`（輪廓先開後閉）與 `minFeature`；`suggest()` 給出平衡／快速列印兩種模式的參數更動（只往簡單調），`components/ComplexityPanel.tsx` 用 `buildOnce` 另建一次模型，並排顯示俯視圖、差異圖與指標，套用後可還原。API Key：`lib/ai/key-format.ts`、`lib/server/ai-key.ts`、`app/api/ai/key`、`components/AiKeyDialog.tsx`，Key 只存伺服器端 `.env.ai.local`，回應不含 Key，僅同源、JSON、localhost 可設定。驗收見 `tests/unit/complexity.mjs`、`tests/e2e/complexity.mjs`、`tests/e2e/aikey.mjs` | 完成 |
 | 62 | AI 圖片工作室（AI-IMAGE-TO-PRINT-SPEC Phase 2）：`/ai`（`components/ai/AiStudio.tsx`）文字生圖、圖片修改、版本歷史（IndexedDB）、帶入模板（`lib/image-handoff.ts`）；`app/api/ai/image` 經 `lib/server/gemini.ts` 呼叫 Gemini Interactions API，`lib/server/ai-usage.ts` 管每分鐘次數與每日估算費用；圖片轉參數值移到 `lib/image-load.ts`。驗收見 `tests/unit/ai.mjs`、`tests/e2e/ai.mjs`（假的 Google） | 程式完成，待付費帳號實際生圖驗證 |
 | 63 | AI 圖片工作室第二個供應商：OpenAI GPT Image（`lib/server/openai.ts`，與 `gemini.ts` 共用 `ai-http.ts`）；兩家的 Key、同意各自分開，每日費用上限合計，OpenAI 依回傳 token 數記實際費用。驗收見 `tests/unit/ai.mjs`、`tests/e2e/ai.mjs`、`tests/e2e/aikey.mjs` | 程式完成，待付費 Key 實際生圖驗證 |
+| 64 | 藝術浮雕的外形與用途（AI-IMAGE-TO-PRINT-SPEC Phase 5）：`lib/relief/shape.ts`（圓角、圓形、邊框、吊孔、下方文字，併入同一套分層）、`lib/relief/uses.ts`（平板、鑰匙圈、杯墊、名牌、盒蓋）、收納盒「平蓋」（`box.lid-panel` 提醒給出蓋板尺寸）、AI 圖片可直接帶到各用途、模板可用 `fontsIf` 延後載入字型。驗收見 `tests/unit/relief5.mjs`、`tests/e2e/relief5.mjs` | 完成，待實際列印 |
 
 ## 風險
 

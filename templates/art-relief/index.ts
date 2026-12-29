@@ -4,6 +4,7 @@ import { reliefField, sampleRelief, type FieldOptions } from '@/lib/relief/field
 import { changeNotes, nozzleProblem, planRelief, type ReliefPlan } from '@/lib/relief/plan';
 import { buildRelief } from '@/lib/relief/build';
 import { levelRows } from '@/lib/relief/complexity';
+import { captionOn, reliefExtras, shapeProblem, stripHeight, type ShapeValues } from '@/lib/relief/shape';
 
 /** Most grid cells a build will trace: finer than this the outline work grows without printing any better. */
 export const MAX_CELLS = 420_000;
@@ -76,6 +77,14 @@ export default defineTemplate({
     clean: p.number({ label: '去除細線', unit: 'mm', min: 0, max: 2, step: 0.02, default: 0, group: '影像調整', help: '比這個寬度細的線條會拿掉、比這個寬度窄的縫隙會填起來；0 是不處理。' }),
     speck: p.number({ label: '小區域過濾', unit: 'mm²', min: 0, max: 20, step: 0.1, default: 0, group: '影像調整', help: '比這個面積小的孤島和小孔會合併到周圍；0 是全部保留。' }),
 
+    shape: p.select({ label: '外形', group: '外形', default: 'rect', options: [{ value: 'rect', label: '方形' }, { value: 'round', label: '圓角' }, { value: 'circle', label: '圓形（寬高不同是橢圓）' }] }),
+    corner: p.number({ label: '圓角半徑', unit: 'mm', min: 0.5, max: 30, step: 0.5, default: 4, group: '外形', visibleIf: (v) => v.shape === 'round' }),
+    frame: p.number({ label: '邊框寬', unit: 'mm', min: 0, max: 10, step: 0.2, default: 0, group: '外形', help: '沿著外緣凸起一圈，和圖案最高處一樣高；0 是不要。' }),
+    ring: p.select({ label: '吊孔', group: '外形', default: 'none', options: [{ value: 'none', label: '不要' }, { value: 'tab', label: '上方凸耳' }, { value: 'in', label: '板內上方' }] }),
+    ringD: p.number({ label: '吊孔直徑', unit: 'mm', min: 2, max: 8, step: 0.5, default: 4, group: '外形', visibleIf: (v) => v.ring !== 'none' }),
+    caption: p.text({ label: '下方文字', default: '', maxLength: 24, group: '外形', help: '在圖片下方加一行凸起的字（名牌、鑰匙圈）；留空就不加。', visibleIf: (v) => v.shape !== 'circle' }),
+    captionSize: p.number({ label: '字級', unit: 'mm', min: 4, max: 24, step: 0.5, default: 8, group: '外形', help: '太長的字會自動縮小。', visibleIf: (v) => v.shape !== 'circle' && String(v.caption).trim() !== '' }),
+
     width: p.number({ label: '寬度', unit: 'mm', min: 40, max: 300, step: 1, default: 90, group: '尺寸' }),
     height: p.number({ label: '高度', unit: 'mm', min: 0, max: 300, step: 1, default: 0, group: '尺寸', help: '0 是照圖片比例；填數字會置中裁切圖片。' }),
     base: p.number({ label: '底板厚度', unit: 'mm', min: 0.8, max: 3.2, step: 0.04, default: 1.2, group: '尺寸' }),
@@ -101,21 +110,29 @@ export default defineTemplate({
   quick: ['image', 'invert', 'width', 'relief', 'levels', 'colors', 'color1', 'color2', 'color3', 'color4'],
   colorPair: ['color1', 'color2'],
   mergeStl: true,
+  fonts: ['noto-sans-tc-bold'],
+  fontsIf: (v) => captionOn(v as unknown as ShapeValues),
 
   validate: (v) => {
     const problem = nozzleProblem(Number(v.nozzle), { first: v.firstLayer, layer: Number(v.layer) });
     if (problem) return problem;
-    return true;
+    // A height of 0 follows the picture, which is not known here: judged by the width alone.
+    return shapeProblem(v as unknown as ShapeValues, v.width, v.height > 0 ? v.height : v.width) ?? true;
   },
 
-  build: ({ v, M, images }) => {
+  build: ({ v, M, images, text }) => {
     const img = images.image ?? sampleRelief();
     const { W, H, plan, notes, options } = reliefSetup(v as unknown as ReliefValues, img);
     const field = reliefField(img, options);
 
     // Smallest thing the nozzle draws cleanly: a line 1.2 nozzles wide (the spec's starting value).
     const feature = v.minFeature > 0 ? v.minFeature : Number(v.nozzle) * 1.2;
-    const built = buildRelief(M, field, { w: W, h: H }, plan, v.speck, feature * feature, v.clean, feature);
+    const sv = v as unknown as ShapeValues;
+    const problem = shapeProblem(sv, W, H);
+    if (problem) throw new Error(problem);
+    const extras = reliefExtras(M, sv, W, H, options.transparent === 'cut', (width) => text(v.caption, { size: v.captionSize, fit: { width, minSize: 3 }, notes, field: 'caption' }));
+    if (extras) notes.push({ code: 'relief.shape', level: 'info', text: `外形 ${mm(W)} × ${mm(H + stripHeight(sv))} mm${stripHeight(sv) ? `（圖片 ${mm(H)} mm 加文字 ${mm(stripHeight(sv))} mm）` : ''}${v.ring === 'tab' ? '，吊孔凸耳另外高出 ' + mm(v.ringD + 2) + ' mm' : ''}`, data: { w: W, h: H + stripHeight(sv) } });
+    const built = buildRelief(M, field, { w: W, h: H }, plan, v.speck, feature * feature, v.clean, feature, extras);
     if (!built.parts.length) throw new Error('這張圖沒有留下任何實體：透明處選「當成最低」，或換一張圖');
     if (built.dropped > 0) notes.push({ code: 'relief.specks-merged', level: 'info', field: 'speck', text: `小區域過濾合併了 ${built.dropped} 個小於 ${mm(v.speck)} mm² 的孤島或小孔`, data: { count: built.dropped, area: v.speck } });
     if (built.tiny > 0) {

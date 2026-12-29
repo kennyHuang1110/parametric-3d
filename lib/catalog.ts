@@ -49,7 +49,7 @@ export const CATALOG: Record<string, CatalogEntry> = {
   'wall-hook': { category: 'storage', use: '貼牆或鎖牆的掛勾', keywords: ['掛勾', '牆', '鑰匙', 'hook'] },
   'cable-clip': { category: 'storage', use: '桌邊整理電線', keywords: ['電線', '理線', '充電線', 'cable'] },
   lithophane: { category: 'images', use: '照片做成背光燈片', keywords: ['照片', '燈', '夜燈', 'lithophane'] },
-  'art-relief': { category: 'images', use: '圖片做成分層換色的多色浮雕畫、杯墊、掛飾', keywords: ['浮雕', '多色', '換色', '分層', '藝術', '海浪', '高度圖', 'relief', 'hueforge'] },
+  'art-relief': { category: 'images', use: '圖片做成分層換色的多色浮雕畫、鑰匙圈、杯墊、名牌、盒蓋', keywords: ['鑰匙圈', '杯墊', '名牌', '盒蓋', '浮雕', '多色', '換色', '分層', '藝術', '海浪', '高度圖', 'relief', 'hueforge'] },
   'image-outline': { category: 'images', use: 'Logo、剪影做成鑰匙圈或餅乾模', keywords: ['鑰匙圈', 'logo', '剪影', '餅乾模', 'svg', 'png'] },
   'mesh-prep': { category: 'images', use: '整理別處下載或 AI 生成的模型', keywords: ['stl', 'obj', 'glb', '修復', '匯入', '底座'] },
 };
