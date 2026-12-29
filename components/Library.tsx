@@ -60,6 +60,9 @@ export default function Library({ cards }: { cards: LibraryCard[] }) {
         <Link href="/studio" className="studio-link">
           自由設計：自己組合形狀、匯入模型、挖洞、排列 →
         </Link>
+        <Link href="/ai" className="studio-link ai-link">
+          AI 圖片工作室：用文字或照片生成圖案，再做成浮雕 →
+        </Link>
         <button type="button" className="link ai-settings" onClick={() => setAiOpen(true)}>
           AI 設定（Gemini API Key）
         </button>

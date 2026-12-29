@@ -5,6 +5,7 @@ import { colorKeys, sameColor, schemeOf } from '@/lib/swatches';
 import ColorCompare from './ColorCompare';
 import CheckWalk from './CheckWalk';
 import LayoutNotes from './LayoutNotes';
+import { takeImage } from '@/lib/image-handoff';
 import ChangeTable from './ChangeTable';
 import ReliefPreview from './ReliefPreview';
 import ComplexityPanel from './ComplexityPanel';
@@ -87,6 +88,8 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
 
   const [values, setValues] = useState<Values>(() => defaultValues(template.params));
   const [loaded, setLoaded] = useState(false);
+  // A picture brought from the AI page: the values from before it, until it is kept or put back.
+  const [handed, setHanded] = useState<Values | null>(null);
   const [printerId, setPrinterId] = useState(PRINTERS[0].id);
   const [parts, setParts] = useState<MeshPart[]>([]);
   const [stats, setStats] = useState<BuildStats | null>(null);
@@ -130,13 +133,18 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
       const list = await fetchPresets(templateId).catch(() => [] as PresetInfo[]);
       if (cancelled) return;
       setPresets(list);
+      const picture = template.params.image?.type === 'image' ? takeImage(templateId) : null;
       const fromUrl = initialPreset ? list.find((p) => p.name === initialPreset) : undefined;
       if (fromUrl) {
         setValues(fromUrl.values);
         setPresetName(fromUrl.name);
       } else {
         const saved = store.get<Values>(valuesKey);
-        if (saved) setValues(normalizeValues(template.params, saved));
+        const last = saved ? normalizeValues(template.params, saved) : defaultValues(template.params);
+        if (picture) {
+          setValues(normalizeValues(template.params, { ...last, image: picture }));
+          setHanded(last);
+        } else if (saved) setValues(last);
         const savedPreset = store.get<string>(presetKey);
         if (savedPreset && list.some((p) => p.name === savedPreset)) setPresetName(savedPreset);
       }
@@ -612,6 +620,17 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
               onNext={() => goIssue(stepIssue(walk, 1, listed.length))}
               onBack={endWalk}
             />
+          )}
+          {handed && (
+            <div className="banner banner-info handed" role="status">
+              已帶入 AI 圖片，其他設定沿用上次的。
+              <button type="button" className="link" onClick={() => { setValues((v) => ({ ...v, image: handed.image })); setHanded(null); }}>
+                {handed.image ? '換回原本的圖片' : '不用這張圖片'}
+              </button>
+              <button type="button" className="link" onClick={() => setHanded(null)}>
+                保留
+              </button>
+            </div>
           )}
           {partMsg && (
             <div className="banner banner-info part-msg" role="status">

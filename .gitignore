@@ -14,3 +14,6 @@ examples/
 # Review notes and test packs dropped into the project folder stay local.
 /parametric-3d-*.md
 /parametric-3d-*.zip
+
+# What AI pictures cost today (count and estimate only).
+/.ai-usage.json*

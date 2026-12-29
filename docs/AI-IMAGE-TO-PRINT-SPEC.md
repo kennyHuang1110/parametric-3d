@@ -256,8 +256,33 @@ Phase 1 尚未涵蓋、留給後續階段的：Filament Painting 與透光模擬
 - 伺服器只回報「有沒有設定、來源是檔案還是環境變數」，任何回應都不含 Key；瀏覽器不存 Key（不進 localStorage、sessionStorage、cookie、專案檔），重新開啟對話框時欄位是空的。
 - 環境變數 `GEMINI_API_KEY` 優先，設了之後對話框不能更改。
 - 只接受同源請求、JSON 內容，而且只能從執行本工具的電腦（localhost）設定或移除；要從其他電腦設定需由伺服器擁有者設 `P3D_REMOTE_KEY_SETUP=1`。
-- 目前只負責保存 Key；實際呼叫 Gemini（含逾時、速率與費用上限、傳圖前的同意）是 Phase 2。
+- 新的「AQ.」和舊的「AIza」兩種 Key 格式都接受。
 
 測試：`tests/e2e/aikey.mjs`（機器上已有 Key 時，會取代或移除 Key 的檢查自動略過）、`tests/unit/complexity.mjs` 的格式檢查。
+
+### Phase 2 AI 圖片工作室（程式完成；尚未用真實生圖驗證）
+
+| 項目 | 內容 | 位置 |
+|---|---|---|
+| 頁面 `/ai` | 文字生圖、用圖片修改（檔案或既有版本）、重新生成、取消、下載 PNG；可帶到藝術浮雕、圖片輪廓擠出、浮雕燈片，帶入後可換回原本的圖片 | `components/ai/AiStudio.tsx`、`lib/image-handoff.ts` |
+| 提示詞模板 | 規格列的六種；實際送出的文字在頁面上看得到，伺服器不再加料 | `lib/ai/prompts.ts` |
+| 比例 | 1:1、4:3、3:4 直接生成；Google 沒有 2:1 和 1:2，改生成 16:9／9:16 再置中裁切，頁面會說明 | `lib/ai/types.ts` |
+| 版本歷史 | 每張都是新版本，記錄來源版本、文字與設定；存在瀏覽器的 IndexedDB，只有使用者按刪除才會移除 | `lib/ai/history.ts` |
+| 供應商 | Interactions API，`store: false`；模型清單可選，伺服器可用 `GEMINI_IMAGE_MODEL` 指定別的模型並成為預設 | `lib/server/gemini.ts` |
+| SEC-02 | 參考圖片與 Google 回傳的圖片都依位元組判斷格式（只收 PNG、JPG、WebP）並檢查大小與像素 | `app/api/ai/image/route.ts` |
+| SEC-03 | 目的網址固定、不跟隨轉址；圖片只收內容，不收網址 | `lib/server/gemini.ts` |
+| SEC-04 | 逾時 120 秒；每分鐘 5 次（`P3D_AI_PER_MINUTE`）；每日估算費用上限 US$1（`P3D_AI_DAILY_USD`，0 = 停用），存檔所以重啟不歸零；預設只接受用 localhost 開啟的頁面（`P3D_REMOTE_AI=1` 放行） | `lib/server/ai-usage.ts` |
+| SEC-06 | 傳送文字要同意；每一張參考圖片各自要同意。圖片先縮到長邊 1536 px 並重新編碼，拍攝地點等資訊不會送出 | `components/ai/AiStudio.tsx` |
+| SEC-07 | 錯誤分類成自己的說明，不轉述 Google 的原文，不記錄 Key 與提示詞 | `lib/server/gemini.ts` |
+
+已對真實 API 確認的：Key 有效、模型清單、錯誤格式（401、404、比例不支援的 400、免費方案的 429）。**成功生圖的回應格式只依官方文件實作**：測試用的帳號是免費方案，影像模型額度為 0，要開通付費後才能驗證。
+
+限制：
+
+- 費用是照 2026-12-29 價目表的估算，不是帳單；每日上限只管這個工具送出的請求。請另外在 Google 那邊設預算。
+- localhost 檢查看的是請求的 Host 標頭，擋得住瀏覽器，擋不住同一個區域網路上刻意偽造標頭的程式。不信任的網路請用 `npx next start -H 127.0.0.1` 啟動。
+- 免費方案的內容 Google 可能用來改善產品，付費方案不會（依其價目頁）。
+
+測試：`tests/unit/ai.mjs`（18 項）、`tests/e2e/ai.mjs`（自己開一台伺服器和假的 Google，不使用真的 Key、不花錢）。
 
 第 7 節驗收標準中已可勾選的：本機圖片轉浮雕、相同輸入相同幾何、雙／三／四色單向分層、雙色一次換色、首層與層高不同時的層號、封閉實體與成型範圍與支撐檢查、舊設定可載入、既有回歸測試。Bambu Studio 實際開檔切片與 A2L 實印三種作品尚未做，需要人工驗證。
