@@ -30,7 +30,7 @@ const raw = (method, headers, body) => new Promise((resolve) => {
 });
 const status = async () => JSON.parse((await raw('GET', { Host: 'localhost:3123' })).text);
 // Not a real key: the right shape only.
-const dummy = 'TEST' + 'x'.repeat(8) + '_not-a-real-key_' + Date.now().toString(36);
+const dummy = 'AQ.TEST' + 'x'.repeat(8) + '_not-a-real-key_' + Date.now().toString(36);
 
 const first = await status();
 ok('status says whether a key is set and from where, and nothing else', typeof first.configured === 'boolean' && Object.keys(first).sort().join() === 'configured,editable,source', JSON.stringify(first));
@@ -49,6 +49,7 @@ if (first.configured) {
   await page.keyboard.press('Enter');
   await sleep(400);
   ok('a string that cannot be a key is refused in the dialog, nothing is sent', (await page.$eval('.ai-key .error-text', (e) => e.innerText)).includes('太短') && sent.filter((s) => s.method === 'PUT').length === 0);
+  ok('the refusal is shown in the error colour, not as grey help text', await page.evaluate(() => getComputedStyle(document.querySelector('.ai-key .error-text')).color !== getComputedStyle(document.querySelector('.ai-key .help:not(.error-text)')).color));
   await page.click('#ai-key-input', { clickCount: 3 });
   await page.keyboard.type(dummy);
   await page.keyboard.press('Enter');

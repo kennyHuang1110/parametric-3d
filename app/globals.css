@@ -889,6 +889,7 @@ input[type='checkbox'] { accent-color: var(--accent); }
 input[type='color'] { border-radius: 8px; }
 .field > label, .field-head label, .setting > span:first-child { color: #c9cfdb; font-size: 13px; }
 .help, .field .help { color: var(--muted); }
+.help.error-text, .field .help.error-text { color: var(--error); }
 .unit { color: var(--muted); }
 
 /* ----- Section headings ----- */

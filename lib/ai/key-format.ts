@@ -14,7 +14,8 @@ export function checkKeyFormat(raw: unknown): { ok: true; key: string } | { ok: 
   if (!key) return { ok: false, error: '請輸入 API Key' };
   if (key.length < KEY_MIN) return { ok: false, error: `API Key 太短（至少 ${KEY_MIN} 個字元）` };
   if (key.length > KEY_MAX) return { ok: false, error: `API Key 太長（最多 ${KEY_MAX} 個字元）` };
-  if (!/^[A-Za-z0-9_-]+$/.test(key)) return { ok: false, error: 'API Key 只會有英文字母、數字、底線和連字號：請確認沒有多貼到空白或其他文字' };
+  // Newer Google keys start with "AQ.", older ones with "AIza": the dot belongs to the key.
+  if (!/^[A-Za-z0-9._-]+$/.test(key)) return { ok: false, error: 'API Key 只會有英文字母、數字、句點、底線和連字號：請確認沒有多貼到空白或其他文字' };
   return { ok: true, key };
 }
 
