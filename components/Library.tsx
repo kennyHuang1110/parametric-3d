@@ -1,5 +1,6 @@
 'use client';
 
+import AiKeyDialog from './AiKeyDialog';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { CATEGORIES, categoryLabel, searchCards, type CategoryId } from '@/lib/catalog';
@@ -48,15 +49,20 @@ export default function Library({ cards }: { cards: LibraryCard[] }) {
 
   const names = new Map(cards.map((c) => [c.id, c.name]));
   const searching = query.trim() !== '';
+  const [aiOpen, setAiOpen] = useState(false);
 
   return (
     <div className="library">
+      {aiOpen && <AiKeyDialog onClose={() => setAiOpen(false)} />}
       <header className="library-head">
         <h1>模板庫</h1>
         <p>選一個模板，調參數，匯出 STL / 3MF 送去切片。</p>
         <Link href="/studio" className="studio-link">
           自由設計：自己組合形狀、匯入模型、挖洞、排列 →
         </Link>
+        <button type="button" className="link ai-settings" onClick={() => setAiOpen(true)}>
+          AI 設定（Gemini API Key）
+        </button>
       </header>
 
       {recent.length > 0 && !searching && (

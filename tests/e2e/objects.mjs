@@ -18,7 +18,7 @@ async function open(name) {
   fs.mkdirSync(dl, { recursive: true });
   const page = await ctx.newPage();
   page.on('console', (m) => { if (m.type() === 'error') logs.push(`${name}: ${m.text()}`); });
-  page.on('pageerror', (e) => logs.push(`${name} [pageerror] ${e.message}`));
+  page.on("pageerror", (e) => logs.push(`${name} [pageerror] ${e.message} @@ ${(e.stack ?? "").split("\n").slice(0, 12).join(" | ")}`));
   const cdp = await page.createCDPSession();
   await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl, browserContextId: ctx.id });
   await page.goto(base + '/studio', { waitUntil: 'networkidle0' });

@@ -1036,3 +1036,31 @@ details.advanced > summary, details.param-group > summary, .print-settings > sum
 .change-table th { color: var(--muted); font-weight: 500; }
 .change-table .swatch-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--line); margin-right: 4px; vertical-align: baseline; }
 .change-table .help { display: block; margin-top: 6px; }
+
+/* AI settings (the API key dialog) */
+.library-head .ai-settings { display: block; margin: -10px 0 18px; font-size: 13px; }
+.ai-key { width: min(520px, calc(100vw - 32px)); }
+.ai-key form { display: grid; gap: 8px; }
+.ai-key input[type='password'] { width: 100%; font-family: ui-monospace, Consolas, monospace; }
+.ai-key-status { margin: 0 0 12px; font-size: 13px; }
+.ai-key-done { color: var(--ok, #5ec28a); }
+
+/* Art relief: print complexity and the optimise trial */
+.complexity { margin: 0 0 14px; display: grid; gap: 8px; }
+.complexity h2 { margin: 0; }
+.complexity-now { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 14px; font-size: 13px; }
+.complexity-now div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); padding: 3px 0; }
+.complexity-now dt { color: var(--muted); }
+.complexity-now dd { margin: 0; font-variant-numeric: tabular-nums; }
+.complexity-modes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.complexity-modes button[aria-pressed='true'] { border-color: var(--accent); }
+.complexity-views { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.complexity-views figure { margin: 0; }
+.complexity-views figure:last-child { grid-column: 1 / -1; }
+.complexity-views canvas { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 6px; image-rendering: pixelated; }
+.complexity-views figcaption { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.complexity-trial { display: grid; gap: 8px; }
+.complexity-trial table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.complexity-trial th, .complexity-trial td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+.complexity-trial th { color: var(--muted); font-weight: 500; }
+.complexity-actions { display: flex; gap: 8px; }

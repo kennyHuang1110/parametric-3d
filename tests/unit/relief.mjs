@@ -84,7 +84,7 @@ ok('90 × 45 × 2.8 mm from the 2:1 sample', near(d.size[0], 90, 1e-3) && near(d
 ok('each colour keeps to its own heights: 0–1.2 and 1.2–2.8', near(d.ranges[0][0], 0) && near(d.ranges[0][1], 1.2, 1e-4) && near(d.ranges[1][0], 1.2, 1e-4) && near(d.ranges[1][1], 2.8, 1e-4));
 ok('every layer rests on the one below', unsupported(d.all, 0.2, 0.2) < 0.01, unsupported(d.all, 0.2, 0.2).toFixed(4));
 ok('joined, the parts are one piece (for the single-colour STL)', d.all.decompose().length === 1 && d.all.genus() >= 0);
-ok('one change in the table, nothing else to report', d.notes.filter((n) => n.code === 'relief.change').length === 1 && d.notes.filter((n) => n.code !== 'relief.change').length === 0, d.notes.map((n) => n.code).join());
+ok('one change in the table, nothing else to report', d.notes.filter((n) => n.code === 'relief.change').length === 1 && d.notes.filter((n) => !['relief.change', 'relief.complexity'].includes(n.code)).length === 0, d.notes.map((n) => n.code).join());
 ok('same values → same geometry', near(build().all.volume(), d.all.volume(), 1e-9) && build().parts.every((p, i) => p.solid.numTri() === d.parts[i].solid.numTri()));
 for (const n of [3, 4]) {
   const r = build({ colors: n });

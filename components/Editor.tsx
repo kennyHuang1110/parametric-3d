@@ -7,6 +7,7 @@ import CheckWalk from './CheckWalk';
 import LayoutNotes from './LayoutNotes';
 import ChangeTable from './ChangeTable';
 import ReliefPreview from './ReliefPreview';
+import ComplexityPanel from './ComplexityPanel';
 import ExportConfirm from './ExportConfirm';
 import { worstLevel, type Note } from '@/lib/notes';
 import { issueText, orderIssues, stepIssue } from '@/lib/issues';
@@ -38,6 +39,9 @@ import PresetBar from './PresetBar';
 import PrintPanel from './PrintPanel';
 import type { Focus } from './FocusMarker';
 import BatchDialog from './BatchDialog';
+
+/** Remarks shown by their own panel (the change table, the complexity panel), not in the banner or the notes list. */
+const PANEL_CODES = new Set(['relief.change', 'relief.complexity']);
 
 const Viewer = dynamic(() => import('./Viewer'), {
   ssr: false,
@@ -367,7 +371,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
   };
   const layoutWarnings = issues.filter((n) => n.level !== 'info');
   // The change table has its own section: its rows are not repeated in the banner.
-  const bannerNotes = useMemo(() => { const table = new Set(issues.filter((n) => n.code === 'relief.change').map((n) => n.text)); return notes.filter((t) => !table.has(t)); }, [notes, issues]);
+  const bannerNotes = useMemo(() => { const table = new Set(issues.filter((n) => PANEL_CODES.has(n.code)).map((n) => n.text)); return notes.filter((t) => !table.has(t)); }, [notes, issues]);
   const fieldLabels = useMemo(() => Object.fromEntries(Object.entries(template.params).map(([k, d]) => [k, d.label])), [template.params]);
   const goNote = (n: Note) => {
     if (!n.field) return;
@@ -510,7 +514,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
         <aside className="pane pane-check" aria-label="檢查" {...panes.register('check')}>
           <ChangeTable notes={issues} fileName={baseName} />
           <LayoutNotes
-            notes={issues.filter((n) => n.code !== 'relief.change')}
+            notes={issues.filter((n) => !PANEL_CODES.has(n.code))}
             title={templateId === 'art-relief' ? '圖片與分層' : undefined}
             labels={fieldLabels}
             onGo={goNote}
@@ -534,6 +538,7 @@ export default function Editor({ templateId, initialPreset, hasThumbnail }: Edit
                 : null
             }
           />
+          {templateId === 'art-relief' && <ComplexityPanel templateId={templateId} schema={template.params} values={values} parts={parts} notes={issues} onApply={(patch) => setValues((v) => normalizeValues(template.params, { ...v, ...patch }))} />}
           <PrintPanel
             parts={parts}
             analysis={analysed ? analysis : null}

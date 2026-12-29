@@ -3,6 +3,7 @@ import type { Note } from '@/lib/notes';
 import { reliefField, sampleRelief, type FieldOptions } from '@/lib/relief/field';
 import { changeNotes, nozzleProblem, planRelief, type ReliefPlan } from '@/lib/relief/plan';
 import { buildRelief } from '@/lib/relief/build';
+import { levelRows } from '@/lib/relief/complexity';
 
 /** Most grid cells a build will trace: finer than this the outline work grows without printing any better. */
 export const MAX_CELLS = 420_000;
@@ -72,6 +73,7 @@ export default defineTemplate({
       label: '透明的地方', group: '影像調整', default: 'low',
       options: [{ value: 'low', label: '當成最低（保留底板）' }, { value: 'cut', label: '挖掉（底板照圖形裁切）' }],
     }),
+    clean: p.number({ label: '去除細線', unit: 'mm', min: 0, max: 2, step: 0.02, default: 0, group: '影像調整', help: '比這個寬度細的線條會拿掉、比這個寬度窄的縫隙會填起來；0 是不處理。' }),
     speck: p.number({ label: '小區域過濾', unit: 'mm²', min: 0, max: 20, step: 0.1, default: 0, group: '影像調整', help: '比這個面積小的孤島和小孔會合併到周圍；0 是全部保留。' }),
 
     width: p.number({ label: '寬度', unit: 'mm', min: 40, max: 300, step: 1, default: 90, group: '尺寸' }),
@@ -83,6 +85,7 @@ export default defineTemplate({
 
     nozzle: p.select({ label: '噴嘴', group: '列印', default: '0.4', options: [{ value: '0.2', label: '0.2 mm' }, { value: '0.4', label: '0.4 mm' }, { value: '0.6', label: '0.6 mm' }] }),
     layer: p.select({ label: '層高', group: '列印', default: '0.2', options: [{ value: '0.08', label: '0.08 mm' }, { value: '0.12', label: '0.12 mm' }, { value: '0.16', label: '0.16 mm' }, { value: '0.2', label: '0.20 mm' }], help: '要和切片軟體的設定一樣，換色才會落在層的交界。' }),
+    minFeature: p.number({ label: '最小特徵', unit: 'mm', min: 0, max: 2, step: 0.02, default: 0, group: '列印', help: '印得清楚的最小寬度。0 是自動（噴嘴 × 1.2）；照實際線寬可以自己改。' }),
     firstLayer: p.number({ label: '首層高度', unit: 'mm', min: 0.08, max: 0.4, step: 0.02, default: 0.2, group: '列印', help: '要和切片軟體的首層高度一樣。' }),
 
     colors: p.integer({ label: '顏色數', unit: '色', min: 2, max: 4, default: 2, group: '顏色' }),
@@ -111,8 +114,8 @@ export default defineTemplate({
     const field = reliefField(img, options);
 
     // Smallest thing the nozzle draws cleanly: a line 1.2 nozzles wide (the spec's starting value).
-    const feature = Number(v.nozzle) * 1.2;
-    const built = buildRelief(M, field, { w: W, h: H }, plan, v.speck, feature * feature);
+    const feature = v.minFeature > 0 ? v.minFeature : Number(v.nozzle) * 1.2;
+    const built = buildRelief(M, field, { w: W, h: H }, plan, v.speck, feature * feature, v.clean, feature);
     if (!built.parts.length) throw new Error('這張圖沒有留下任何實體：透明處選「當成最低」，或換一張圖');
     if (built.dropped > 0) notes.push({ code: 'relief.specks-merged', level: 'info', field: 'speck', text: `小區域過濾合併了 ${built.dropped} 個小於 ${mm(v.speck)} mm² 的孤島或小孔`, data: { count: built.dropped, area: v.speck } });
     if (built.tiny > 0) {
@@ -125,6 +128,16 @@ export default defineTemplate({
       });
     }
     if (built.emptyLevels > 0 && built.emptyLevels >= plan.levels - 1) notes.push({ code: 'relief.flat', level: 'warn', field: 'contrast', text: '調整後整張圖幾乎都在最低一級，沒有浮雕：調亮一點、加對比，或勾「反轉明暗」' });
+    const c = built.stats.total;
+    if (c.thin > 1) notes.push({ code: 'relief.thin-lines', level: 'warn', field: 'clean', text: `有線條比 ${mm(feature)} mm 細（最多的一級約 ${c.thin.toFixed(1)} mm²），可能印成斷續的細絲：可以調高「去除細線」或「平滑」`, data: { area: c.thin, feature } });
+    if (c.gaps > 1) notes.push({ code: 'relief.narrow-gaps', level: 'warn', field: 'clean', text: `有縫隙比 ${mm(feature)} mm 窄（最多的一級約 ${c.gaps.toFixed(1)} mm²），切片時可能填不滿或黏在一起：可以調高「去除細線」`, data: { area: c.gaps, feature } });
+    notes.push({
+      code: 'relief.complexity',
+      level: 'info',
+      text: `輪廓總長 ${(c.length / 1000).toFixed(1)} m、單層最多 ${c.maxIslands} 個孤島、${c.levels} 級、換色 ${c.changes} 次`,
+      data: { ...c, feature },
+      rows: levelRows(built.stats.levels),
+    });
     notes.push(...changeNotes(plan));
 
     return {
