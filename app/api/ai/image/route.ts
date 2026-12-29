@@ -1,19 +1,26 @@
 import { aiKeyStatus, canEditKey, readAiKey } from '@/lib/server/ai-key';
-import { refund, reserve, usage } from '@/lib/server/ai-usage';
-import { AiError, makePicture, pictureMime, readLimited } from '@/lib/server/gemini';
+import { AiError, pictureMime, readLimited } from '@/lib/server/ai-http';
+import { refund, reserve, settle, usage } from '@/lib/server/ai-usage';
+import { googlePicture } from '@/lib/server/gemini';
+import { openaiPicture } from '@/lib/server/openai';
 import { assertBodySize, assertSameOrigin, errorResponse, StoreError } from '@/lib/server/store';
-import { checkRequest, MAX_REF_BYTES, MODELS, priceOf, RATIOS, UNKNOWN_USD, type AiModel, type AiStatus, type ImageAnswer } from '@/lib/ai/types';
+import { checkRequest, MAX_REF_BYTES, MODELS, priceOf, PROVIDERS, UNKNOWN_USD, type AiModel, type AiStatus, type ImageAnswer, type ProviderId } from '@/lib/ai/types';
 
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'no-store' };
 const MAX_BODY = Math.ceil(MAX_REF_BYTES / 3) * 4 + 64 * 1024;
 
-/** The known models, plus the one the server's owner names in GEMINI_IMAGE_MODEL, which then comes first. */
+/** The known models, plus those the server's owner names in GEMINI_IMAGE_MODEL and OPENAI_IMAGE_MODEL, which then come first. */
 function models(): AiModel[] {
-  const own = process.env.GEMINI_IMAGE_MODEL?.trim();
-  if (!own || !/^[a-z0-9.-]{3,80}$/i.test(own)) return MODELS;
-  const known = MODELS.find((m) => m.id === own);
-  return [known ?? { id: own, label: own, usd: { '1K': UNKNOWN_USD, '2K': UNKNOWN_USD } }, ...MODELS.filter((m) => m !== known)];
+  let list = MODELS;
+  for (const [provider, raw] of [['openai', process.env.OPENAI_IMAGE_MODEL], ['google', process.env.GEMINI_IMAGE_MODEL]] as [ProviderId, string | undefined][]) {
+    const own = raw?.trim();
+    if (!own || !/^[a-z0-9.-]{3,80}$/i.test(own)) continue;
+    const known = list.find((m) => m.id === own);
+    const usd = provider === 'google' ? { '1K': UNKNOWN_USD, '2K': UNKNOWN_USD } : { '1K': UNKNOWN_USD };
+    list = [known ?? { id: own, provider, label: own, usd }, ...list.filter((m) => m !== known)];
+  }
+  return list;
 }
 
 /** Spending the key's money is for the computer the server runs on, like setting the key. */
@@ -22,7 +29,10 @@ const allowed = (req: Request) => process.env.P3D_REMOTE_AI === '1' || canEditKe
 export async function GET(req: Request) {
   try {
     const list = models();
-    const body: AiStatus = { configured: (await aiKeyStatus(req)).configured, allowed: allowed(req), models: list, defaultModel: list[0].id, usage: await usage() };
+    const configured = { google: (await aiKeyStatus(req, 'google')).configured, openai: (await aiKeyStatus(req, 'openai')).configured };
+    // Start on a model that can be used right away.
+    const first = list.find((m) => configured[m.provider]) ?? list[0];
+    const body: AiStatus = { configured, allowed: allowed(req), models: list, defaultModel: first.id, usage: await usage() };
     return Response.json(body, { headers });
   } catch (e) {
     return errorResponse(e);
@@ -52,14 +62,16 @@ export async function POST(req: Request) {
       if (!mime) throw new StoreError('參考圖片不是可用的 PNG、JPG 或 WebP，或像素太多', 415);
       image = { mime, data: r.image };
     }
-    const key = await readAiKey();
-    if (!key) throw new StoreError('還沒有設定 Gemini API Key', 409);
+    const { provider } = list.find((m) => m.id === r.model)!;
+    const key = await readAiKey(provider);
+    if (!key) throw new StoreError(`還沒有設定 ${PROVIDERS[provider].keyName}`, 409);
 
     const usd = priceOf(list, r.model, r.size)!;
     const day = await reserve(usd);
     try {
-      const p = await makePicture({ key, model: r.model, prompt: r.prompt, aspect: RATIOS.find((x) => x.id === r.ratio)!.ask, size: r.size, image, signal: req.signal });
-      const body: ImageAnswer = { mime: p.mime, data: p.bytes.toString('base64'), usd, usage: await usage() };
+      const p = await (provider === 'openai' ? openaiPicture : googlePicture)({ key, model: r.model, prompt: r.prompt, ratio: r.ratio, size: r.size, image, signal: req.signal });
+      if (p.usd !== undefined) await settle(day, usd, p.usd).catch(() => {}); // the picture is paid for: hand it over either way
+      const body: ImageAnswer = { mime: p.mime, data: p.bytes.toString('base64'), usd: p.usd ?? usd, usage: await usage() };
       return Response.json(body, { headers });
     } catch (e) {
       if (!(e instanceof AiError)) throw e;

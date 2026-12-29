@@ -6,7 +6,7 @@ import AiKeyDialog from '@/components/AiKeyDialog';
 import TopBar from '@/components/TopBar';
 import { listVersions, removeVersion, saveVersion, type Version } from '@/lib/ai/history';
 import { buildPrompt, promptOf, PROMPTS } from '@/lib/ai/prompts';
-import { cropBox, MAX_PROMPT, PRICE_DATE, priceOf, RATIOS, REF_SIDE, type AiStatus, type ImageAnswer, type ImageRequest, type RatioId, type SizeId } from '@/lib/ai/types';
+import { cropBox, isCropped, MAX_PROMPT, PRICE_DATE, priceOf, PROVIDERS, RATIOS, REF_SIDE, type AiStatus, type ImageAnswer, type ImageRequest, type ProviderId, type RatioId, type SizeId } from '@/lib/ai/types';
 import { giveImage } from '@/lib/image-handoff';
 import { checkImageFile, HEAD_BYTES, pixelProblem } from '@/lib/image-guard';
 import { imageFileToValue } from '@/lib/image-load';
@@ -60,11 +60,11 @@ async function referenceData(blob: Blob): Promise<string> {
 }
 
 /** The answer as a PNG in the shape that was asked for. */
-async function finish(a: ImageAnswer, ratio: RatioId) {
+async function finish(a: ImageAnswer, ratio: RatioId, cropped: boolean) {
   const raw = Uint8Array.from(atob(a.data), (ch) => ch.charCodeAt(0));
   const r = RATIOS.find((x) => x.id === ratio)!;
   const c = await toCanvas(new Blob([raw], { type: a.mime }), (i) => {
-    const box = r.crop ? cropBox(i.width, i.height, r.value) : { x: 0, y: 0, w: i.width, h: i.height };
+    const box = cropped ? cropBox(i.width, i.height, r.value) : { x: 0, y: 0, w: i.width, h: i.height };
     return { box, w: box.w, h: box.h };
   });
   return { blob: await encode(c, 'image/png'), width: c.width, height: c.height };
@@ -94,11 +94,13 @@ export default function AiStudio() {
   const [model, setModel] = useState('');
   const [size, setSize] = useState<SizeId>('1K');
   const [ref, setRef] = useState<Reference | null>(null);
-  const [consent, setConsent] = useUiPref('ai-consent-text', false);
-  const [consentImage, setConsentImage] = useState(false);
+  // Agreeing to one company says nothing about the other.
+  const [okGoogle, setOkGoogle] = useUiPref('ai-consent-text', false);
+  const [okOpenai, setOkOpenai] = useUiPref('ai-consent-text-openai', false);
+  const [consentImage, setConsentImage] = useState<ProviderId | null>(null);
   const [busy, setBusy] = useState(false);
   const [seconds, setSeconds] = useState(0);
-  const [error, setError] = useState<{ text: string; code?: string } | null>(null);
+  const [error, setError] = useState<{ text: string; code?: string; provider?: ProviderId } | null>(null);
   const [versions, setVersions] = useState<Version[]>([]);
   const [current, setCurrent] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -138,29 +140,35 @@ export default function AiStudio() {
   }, [refresh]);
 
   const t = promptOf(template);
-  const prompt = useMemo(() => buildPrompt({ template, subject, ratio, edit: !!ref }), [template, subject, ratio, ref]);
   const chosen = status?.models.find((m) => m.id === model);
+  const provider = chosen?.provider ?? 'google';
+  const company = PROVIDERS[provider];
+  const agreed: Record<ProviderId, boolean> = { google: okGoogle, openai: okOpenai };
+  const cropped = isCropped(provider, ratio);
+  const prompt = useMemo(() => buildPrompt({ template, subject, ratio, edit: !!ref, cropped }), [template, subject, ratio, ref, cropped]);
   const price = status ? priceOf(status.models, model, size) : null;
   const shown = versions.find((v) => v.id === current) ?? null;
 
   const chooseReference = (r: Reference | null) => {
     setRef(r);
     // Each picture is agreed to on its own.
-    setConsentImage(false);
+    setConsentImage(null);
   };
 
   const generate = async (o: { template: string; subject: string; prompt: string; ratio: RatioId; model: string; size: SizeId; ref: Reference | null }) => {
+    const to = status?.models.find((m) => m.id === o.model)?.provider;
+    if (!to) return;
     setError(null);
     setBusy(true);
     const ctl = new AbortController();
     abort.current = ctl;
     try {
-      const req: ImageRequest = { model: o.model, prompt: o.prompt, ratio: o.ratio, size: o.size, consent, ...(o.ref ? { image: await referenceData(o.ref.blob), consentImage } : {}) };
+      const req: ImageRequest = { model: o.model, prompt: o.prompt, ratio: o.ratio, size: o.size, consent: agreed[to] ? to : null, ...(o.ref ? { image: await referenceData(o.ref.blob), consentImage } : {}) };
       const r = await fetch('/api/ai/image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req), signal: ctl.signal, cache: 'no-store' });
       const body = await r.json().catch(() => null);
       if (body?.usage) setStatus((s) => (s ? { ...s, usage: body.usage } : s));
-      if (!r.ok || !body) return setError({ text: body?.error ?? '生圖失敗，請再試一次', code: body?.code });
-      const pic = await finish(body as ImageAnswer, o.ratio);
+      if (!r.ok || !body) return setError({ text: body?.error ?? '生圖失敗，請再試一次', code: body?.code, provider: to });
+      const pic = await finish(body as ImageAnswer, o.ratio, isCropped(to, o.ratio));
       const v: Version = {
         id: crypto.randomUUID(), no: Math.max(0, ...versions.map((x) => x.no)) + 1, at: new Date().toISOString(), edit: !!o.ref, parent: o.ref?.parent,
         template: o.template, subject: o.subject, prompt: o.prompt, ratio: o.ratio, size: o.size, model: o.model, usd: (body as ImageAnswer).usd, ...pic,
@@ -169,7 +177,7 @@ export default function AiStudio() {
       setCurrent(v.id);
       await saveVersion(v).catch(() => setError({ text: '圖片已生成，但存不進版本歷史（瀏覽器空間不足？）：請先下載 PNG，離開這頁就會不見' }));
     } catch (e) {
-      if (ctl.signal.aborted) setError({ text: '已取消。Google 可能已經開始生成，所以這次仍計入今天的用量', code: 'cancelled' });
+      if (ctl.signal.aborted) setError({ text: `已取消。${PROVIDERS[to].name} 可能已經開始生成，所以這次仍計入今天的用量`, code: 'cancelled' });
       else setError({ text: e instanceof TypeError ? '連不到這個工具的伺服器' : (e as Error).message || '生圖失敗，請再試一次' });
       refresh();
     } finally {
@@ -206,18 +214,19 @@ export default function AiStudio() {
 
   const missing = !status ? '讀取中…'
     : !status.allowed ? '只能在執行這個工具的電腦上（用 localhost 開啟）生圖'
-    : !status.configured ? '還沒有設定 Gemini API Key'
+    : !status.configured[provider] ? `還沒有設定 ${company.keyName}`
     : !prompt ? '先描述想要的圖片'
     : prompt.length > MAX_PROMPT ? `描述太長，請縮短 ${prompt.length - MAX_PROMPT} 個字`
     : price === null ? '這個模型不支援這個尺寸'
-    : !consent ? '先勾選同意傳送文字'
-    : ref && !consentImage ? '先勾選同意傳送這張圖片'
+    : !agreed[provider] ? '先勾選同意傳送文字'
+    : ref && consentImage !== provider ? '先勾選同意傳送這張圖片'
     : null;
-  const again = shown && !shown.edit && status?.configured && status.allowed && consent && !busy && priceOf(status.models, shown.model, shown.size) !== null;
+  const shownFrom = status?.models.find((m) => m.id === shown?.model)?.provider ?? null;
+  const again = shown && !shown.edit && status?.allowed && shownFrom && status.configured[shownFrom] && agreed[shownFrom] && !busy && priceOf(status.models, shown.model, shown.size) !== null;
 
   return (
     <div className="ai-page">
-      {keyOpen && <AiKeyDialog onClose={closeKey} />}
+      {keyOpen && <AiKeyDialog onClose={closeKey} provider={provider} />}
       <TopBar title="AI 圖片工作室" menu={<button type="button" onClick={() => setKeyOpen(true)}>AI 設定（API Key）…</button>} />
       <div className="ai-body">
         <form
@@ -227,9 +236,9 @@ export default function AiStudio() {
             if (!missing && !busy) void generate({ template, subject, prompt, ratio, model, size, ref });
           }}
         >
-          {status && !status.configured && (
+          {status && !status.configured[provider] && (
             <div className="ai-nokey" role="status">
-              還沒有設定 Gemini API Key，所以不能生圖。模板可以直接上傳自己的圖片，不需要 Key。
+              還沒有設定 {company.keyName}，所以不能用這個模型生圖。{Object.values(status.configured).some(Boolean) ? '可以在下面改選另一家的模型。' : '模板可以直接上傳自己的圖片，不需要 Key。'}
               <button type="button" className="secondary" onClick={() => setKeyOpen(true)}>設定 API Key</button>
             </div>
           )}
@@ -270,14 +279,18 @@ export default function AiStudio() {
                 <button key={r.id} type="button" className="secondary" data-ratio={r.id} aria-pressed={ratio === r.id} onClick={() => setRatio(r.id)}>{r.id}</button>
               ))}
             </div>
-            {RATIOS.find((r) => r.id === ratio)!.crop && <small className="help">Google 沒有 {ratio}：會先生成 {RATIOS.find((r) => r.id === ratio)!.ask}，再從中間裁成 {ratio}。</small>}
+            {cropped && <small className="help">Google 沒有 {ratio}：會先生成 {RATIOS.find((r) => r.id === ratio)!.ask}，再從中間裁成 {ratio}。</small>}
           </div>
 
           <div className="ai-two">
             <div className="field">
               <label htmlFor="ai-model">模型</label>
               <select id="ai-model" value={model} onChange={(e) => { setModel(e.target.value); if (status && priceOf(status.models, e.target.value, size) === null) setSize('1K'); }}>
-                {status?.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => (
+                  <optgroup key={p} label={`${PROVIDERS[p].name}${status && !status.configured[p] ? '（還沒設定 Key）' : ''}`}>
+                    {status?.models.filter((m) => m.provider === p).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                  </optgroup>
+                ))}
               </select>
             </div>
             <div className="field">
@@ -297,13 +310,13 @@ export default function AiStudio() {
 
           <div className="ai-consent">
             <label>
-              <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-              我同意把上面的文字傳送到 Google 生圖
+              <input type="checkbox" checked={agreed[provider]} onChange={(e) => (provider === 'openai' ? setOkOpenai : setOkGoogle)(e.target.checked)} />
+              我同意把上面的文字傳送到 {company.name} 生圖
             </label>
             {ref && (
               <label>
-                <input type="checkbox" checked={consentImage} onChange={(e) => setConsentImage(e.target.checked)} />
-                我同意把這張圖片傳送到 Google（會離開這台電腦；有人像時請先取得對方同意）
+                <input type="checkbox" checked={consentImage === provider} onChange={(e) => setConsentImage(e.target.checked ? provider : null)} />
+                我同意把這張圖片傳送到 {company.name}（會離開這台電腦；有人像時請先取得對方同意）
               </label>
             )}
           </div>
@@ -316,10 +329,10 @@ export default function AiStudio() {
             )}
             {missing && !busy && <small className="help ai-missing">{missing}</small>}
             {error && <small className="help error-text" role="alert" data-code={error.code ?? ''}>{error.text}</small>}
-            {error?.code === 'billing' && <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer">開啟 Google AI Studio 的方案頁</a>}
+            {error?.code === 'billing' && error.provider && <a href={PROVIDERS[error.provider].billingUrl} target="_blank" rel="noreferrer">開啟 {PROVIDERS[error.provider].name} 的付費設定</a>}
             {status && (
               <small className="help ai-usage" data-count={status.usage.count}>
-                今天 {status.usage.count} 張，約 {usd(status.usage.usd)}／上限 {usd(status.usage.limitUsd)}。金額照 {PRICE_DATE} 的公開價目估算，實際以 Google 帳單為準。
+                今天 {status.usage.count} 張，約 {usd(status.usage.usd)}／上限 {usd(status.usage.limitUsd)}。金額照 {PRICE_DATE} 的公開價目估算，實際以各公司的帳單為準。
               </small>
             )}
           </div>
@@ -335,7 +348,7 @@ export default function AiStudio() {
               <div className="ai-info" data-version={shown.no} data-width={shown.width} data-height={shown.height}>
                 <strong>第 {shown.no} 版</strong>
                 <span className="muted">
-                  {promptOf(shown.template).label}・{shown.width} × {shown.height}{shown.parent ? `・改自第 ${shown.parent} 版` : ''}
+                  {promptOf(shown.template).label}・{status?.models.find((m) => m.id === shown.model)?.label ?? shown.model}・{shown.width} × {shown.height}{shown.parent ? `・改自第 ${shown.parent} 版` : ''}
                 </span>
                 <p>{shown.subject}</p>
               </div>
@@ -350,7 +363,7 @@ export default function AiStudio() {
                 <button type="button" className="secondary" disabled={!again} title={shown.edit ? '修改過的版本請用「以這張修改」' : '用同樣的文字和設定再生成一張，會另外計費'} onClick={() => void generate({ ...shown, ref: null })}>重新生成</button>
                 <button type="button" className="secondary" onClick={() => download(shown)}>下載 PNG</button>
               </div>
-              <small className="help">AI 圖片的明暗不是量測過的深度：做成模型後請先看預覽和列印檢查。Google 會在圖片裡加上看不見的 SynthID 浮水印。</small>
+              <small className="help">AI 圖片的明暗不是量測過的深度：做成模型後請先看預覽和列印檢查。{shownFrom === 'google' && 'Google 會在圖片裡加上看不見的 SynthID 浮水印。'}</small>
             </>
           ) : (
             <div className="ai-empty">{busy ? <span role="status">生成中，通常需要十幾秒到一分鐘…</span> : '生成的圖片會出現在這裡，每一張都會留在下方的版本歷史。'}</div>

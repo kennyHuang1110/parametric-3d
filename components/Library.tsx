@@ -64,7 +64,7 @@ export default function Library({ cards }: { cards: LibraryCard[] }) {
           AI 圖片工作室：用文字或照片生成圖案，再做成浮雕 →
         </Link>
         <button type="button" className="link ai-settings" onClick={() => setAiOpen(true)}>
-          AI 設定（Gemini API Key）
+          AI 設定（Gemini／OpenAI API Key）
         </button>
       </header>
 

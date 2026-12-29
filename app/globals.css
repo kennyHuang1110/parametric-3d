@@ -1042,9 +1042,16 @@ details.advanced > summary, details.param-group > summary, .print-settings > sum
 .library-head .ai-settings { display: block; margin: -10px 0 18px; font-size: 13px; }
 .ai-key { width: min(520px, calc(100vw - 32px)); }
 .ai-key form { display: grid; gap: 8px; }
-.ai-key input[type='password'] { width: 100%; font-family: ui-monospace, Consolas, monospace; }
+.ai-key input[type='password'] { width: 100%; font-family: ui-monospace, Consolas, monospace; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; }
 .ai-key-status { margin: 0 0 12px; font-size: 13px; }
 .ai-key-done { color: var(--ok, #5ec28a); }
+.ai-key-section { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line); }
+.ai-key-section h3 { margin: 0; font-size: 14px; }
+.ai-key-section .ai-key-status { margin: 0; }
+.ai-key-section a { white-space: nowrap; margin-left: 6px; color: var(--accent); }
+.ai-key-row { display: flex; gap: 8px; align-items: center; }
+.ai-key-row input { flex: 1; min-width: 0; }
+.ai-key-row button { flex: none; }
 
 /* Art relief: print complexity and the optimise trial */
 .complexity { margin: 0 0 14px; display: grid; gap: 8px; }

@@ -5,7 +5,7 @@ import type { Usage } from '@/lib/ai/types';
 import { StoreError } from './store';
 
 /**
- * Rate and cost limits for pictures bought from Google
+ * Rate and cost limits for pictures bought from Google and OpenAI together
  * (docs/AI-IMAGE-TO-PRINT-SPEC.md, SEC-04). The day's count is a small local
  * file, so a restart does not reset the cap. It holds a date, a count and an
  * estimated cost: no prompts, no key.
@@ -69,7 +69,13 @@ export const reserve = (usd: number) => serial(async () => {
   return d.date;
 });
 
-/** Take a reservation back: Google refused before making a picture. */
+/** Replace a picture's estimate with what it really cost. */
+export const settle = (date: string, estimate: number, usd: number) => serial(async () => {
+  const d = await load();
+  if (d.date === date) await save({ ...d, usd: Math.max(0, d.usd - estimate + usd) });
+});
+
+/** Take a reservation back: the company refused before making a picture. */
 export const refund = (date: string, usd: number) => serial(async () => {
   const d = await load();
   if (d.date === date) await save({ date, count: Math.max(0, d.count - 1), usd: Math.max(0, d.usd - usd) });

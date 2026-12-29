@@ -1,5 +1,5 @@
-// AI picture page (AI-IMAGE-TO-PRINT-SPEC phase 2). Never talks to Google and never uses the machine's real key:
-// it starts its own server on :3124 with a dummy key, a stand-in for Google on this computer, and its own usage file.
+// AI picture page (AI-IMAGE-TO-PRINT-SPEC phase 2). Never talks to Google or OpenAI and never uses the machine's real keys:
+// it starts its own server on :3124 with dummy keys, a stand-in for both companies on this computer, and its own usage file.
 import puppeteer from 'puppeteer-core';
 import http from 'node:http';
 import path from 'node:path';
@@ -11,6 +11,7 @@ const root = path.resolve('..', '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'p3d-ai-'));
 const usageFile = path.join(tmp, 'usage.json');
 const KEY = 'AQ.TEST_not-a-real-key_' + Date.now().toString(36);
+const OKEY = 'sk-proj-TEST_not-a-real-key_' + Date.now().toString(36);
 const base = 'http://localhost:3124';
 let fails = 0;
 const ok = (n, c, i = '') => { console.log(`${c ? 'ok ' : 'FAIL'} ${n} ${i}`); if (!c) fails++; };
@@ -26,8 +27,20 @@ const mock = http.createServer((req, res) => {
   req.on('end', async () => {
     const b = JSON.parse(t);
     asked.push({ url: req.url, key: req.headers['x-goog-api-key'], body: b });
-    const text = b.input[0].text;
     const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    if (req.url.startsWith('/v1/images/')) {
+      asked.at(-1).auth = req.headers.authorization;
+      const no = (status, code, message, type = 'invalid_request_error') => send(status, { error: { message, type, code, param: null } });
+      if (b.prompt.includes('BADKEY')) return no(401, 'invalid_api_key', `Incorrect API key provided: ${OKEY}`);
+      if (b.prompt.includes('BLOCKED')) return no(400, 'moderation_blocked', 'Your request was rejected by the safety system.');
+      if (b.prompt.includes('UNPAID')) return no(429, 'credit_balance_exhausted', 'You exceeded your current quota', 'insufficient_quota');
+      if (b.prompt.includes('VERIFY')) return no(403, null, 'Your organization must be verified to use this model.');
+      if (b.prompt.includes('BUSY')) return no(429, 'rate_limit_exceeded', 'Rate limit reached');
+      if (b.prompt.includes('NOMODEL')) return no(404, 'model_not_found', 'The model does not exist');
+      const [w, h] = b.size.split('x').map((n) => Number(n) / 4);
+      return send(200, { created: 1, data: [{ b64_json: picture(w, h, ++made * 5) }], usage: { input_tokens: 1100, input_tokens_details: { text_tokens: 100, image_tokens: 1000 }, output_tokens: 2000, total_tokens: 3100 } });
+    }
+    const text = b.input[0].text;
     if (text.includes('BADKEY')) return send(401, [{ error: { code: 401, message: `API key not valid. ${KEY}`, status: 'UNAUTHENTICATED' } }]);
     if (text.includes('BLOCKED')) return send(400, { error: { code: 'safety', message: 'Request blocked due to safety violations.' } });
     if (text.includes('FREETIER')) return send(429, { error: { code: 'too_many_requests', message: 'Rate limit exceeded for model x (limit: 0 input tokens per minute on Free Tier).' } });
@@ -42,7 +55,7 @@ const mock = http.createServer((req, res) => {
 });
 await new Promise((r) => mock.listen(0, '127.0.0.1', r));
 
-const env = { ...process.env, GEMINI_API_KEY: KEY, P3D_GEMINI_TEST_ORIGIN: `http://127.0.0.1:${mock.address().port}`, P3D_AI_USAGE_FILE: usageFile, P3D_AI_DAILY_USD: '1', P3D_AI_PER_MINUTE: '100', P3D_AI_TIMEOUT_MS: '4000' };
+const env = { ...process.env, GEMINI_API_KEY: KEY, OPENAI_API_KEY: OKEY, P3D_AI_KEY_FILE: path.join(tmp, 'keys'), P3D_GEMINI_TEST_ORIGIN: `http://127.0.0.1:${mock.address().port}`, P3D_OPENAI_TEST_ORIGIN: `http://127.0.0.1:${mock.address().port}`, P3D_AI_USAGE_FILE: usageFile, P3D_AI_DAILY_USD: '1', P3D_AI_PER_MINUTE: '100', P3D_AI_TIMEOUT_MS: '4000' };
 let log = '';
 const start = async (extra = {}) => {
   const s = spawn(process.execPath, [path.join(root, 'node_modules/next/dist/bin/next'), 'start', '-p', '3124'], { cwd: root, env: { ...env, ...extra } });
@@ -58,22 +71,34 @@ const raw = (method, headers, body) => new Promise((resolve) => {
   if (body !== undefined) req.write(typeof body === 'string' ? body : JSON.stringify(body));
   req.end();
 });
-const req = (o = {}) => ({ model: 'gemini-nano-banana-3', prompt: 'wave', ratio: '1:1', size: '1K', consent: true, ...o });
+const req = (o = {}) => ({ model: 'gemini-nano-banana-3', prompt: 'wave', ratio: '1:1', size: '1K', consent: 'google', ...o });
+const oreq = (o = {}) => req({ model: 'gpt-image-2.6-flare', consent: 'openai', ...o });
 
 let server = await start();
 let browser;
 try {
   /* ---------- the route ---------- */
   const st = await raw('GET');
-  ok('status: configured, models, today\'s use; never the key', st.status === 200 && st.json.configured && st.json.allowed && st.json.models.length >= 4 && st.json.usage.count === 0 && !st.text.includes(KEY));
+  ok('status: configured, models, today\'s use; never the key', st.status === 200 && st.json.configured.google && st.json.configured.openai && st.json.allowed && st.json.models.length >= 4 && st.json.usage.count === 0 && !st.text.includes(KEY));
   const good = await raw('POST', {}, req());
   ok('a request returns a picture and counts its cost', good.status === 200 && good.json.mime === 'image/png' && good.json.usage.count === 1 && Math.abs(good.json.usage.usd - 0.0336) < 1e-9);
   const sent = asked.at(-1);
   ok('Google gets the key in a header, the text, the shape, and is asked not to store it', sent.url === '/v1beta/interactions' && sent.key === KEY && sent.body.store === false && sent.body.input.length === 1 && sent.body.response_format.aspect_ratio === '1:1' && !JSON.stringify(sent.body).includes(KEY));
+  const a = await raw('POST', {}, oreq({ ratio: '2:1' }));
+  const os1 = asked.at(-1);
+  ok('OpenAI gets its own key, the text and the real 2:1 size', a.status === 200 && os1.url === '/v1/images/generations' && os1.auth === `Bearer ${OKEY}` && !os1.key && os1.body.size === '1536x768' && os1.body.quality === 'medium' && os1.body.n === 1);
+  ok('the cost is corrected from the token counts it returns', Math.abs(a.json.usd - (100 * 5e-6 + 1000 * 8e-6 + 2000 * 30e-6)) < 1e-9 && Math.abs(a.json.usage.usd - 0.0336 - a.json.usd) < 1e-9, String(a.json.usd));
+  const e1 = await raw('POST', {}, oreq({ image: picture(64, 64, 0), consentImage: 'openai' }));
+  ok('a change goes to the edits address with the picture inside, not kept there', e1.status === 200 && asked.at(-1).url === '/v1/images/edits' && asked.at(-1).body.images[0].image_url.startsWith('data:image/png;base64,') && asked.at(-1).body.store === false);
+  const oe = {};
+  for (const w of ['BADKEY', 'BLOCKED', 'UNPAID', 'VERIFY', 'BUSY', 'NOMODEL']) oe[w] = await raw('POST', {}, oreq({ prompt: w }));
+  ok('OpenAI\'s refusals are told apart, cost nothing and repeat nothing', Object.values(oe).map((e) => e.json.code).join() === 'key,blocked,billing,verify,quota,model' && oe.NOMODEL.json.usage.count === 3 && Object.values(oe).every((e) => !e.text.includes(OKEY) && !/quota|safety system|must be/.test(e.json.error)), Object.values(oe).map((e) => e.json.code).join());
+  const keysSent = asked.every((x) => (x.url.startsWith('/v1/images/') ? !x.key && !JSON.stringify(x).includes(KEY) : x.key === KEY && !JSON.stringify(x).includes(OKEY)));
+  ok('neither company is ever sent the other one\'s key', keysSent);
   const n0 = asked.length;
   const refusals = await Promise.all([
     raw('POST', { Origin: 'http://evil.example' }, req()), raw('POST', { Host: 'tool.example.com' }, req()), raw('POST', { 'Content-Type': 'text/plain' }, req()),
-    raw('POST', {}, req({ consent: false })), raw('POST', {}, req({ image: Buffer.from('<svg xmlns="x">').toString('base64'), consentImage: true })), raw('POST', {}, req({ image: 'http://169.254.169.254/', consentImage: true })),
+    raw('POST', {}, oreq({ consent: 'google' })), raw('POST', {}, req({ image: Buffer.from('<svg xmlns="x">').toString('base64'), consentImage: 'google' })), raw('POST', {}, req({ image: 'http://169.254.169.254/', consentImage: 'google' })),
     raw('POST', {}, req({ model: '../x' })), raw('POST', {}, '{nope'), raw('POST', {}, 'x'.repeat(12 * 1024 * 1024)),
   ]);
   ok('refused before Google is asked: other site, other computer, not JSON, no consent, not a picture, an address, unknown model, broken, too large', refusals.map((r) => r.status).join() === '403,403,415,400,415,400,400,400,413' && asked.length === n0, refusals.map((r) => r.status).join());
@@ -81,10 +106,10 @@ try {
   for (const w of ['BADKEY', 'BLOCKED', 'FREETIER', 'BUSY', 'BROKEN', 'WORDS', 'NOTPIC']) errs[w] = await raw('POST', {}, req({ prompt: w }));
   ok('Google\'s refusals are told apart', Object.values(errs).map((e) => e.json.code).join() === 'key,blocked,billing,quota,upstream,empty,empty', Object.values(errs).map((e) => e.json.code).join());
   ok('no error repeats the key or Google\'s own text', Object.values(errs).every((e) => !e.text.includes(KEY) && !/Rate limit|not valid|safety viol|svg/.test(e.text)));
-  ok('refusals cost nothing; an answer that may have been billed stays counted', errs.BUSY.json.usage.count === 1 && errs.NOTPIC.json.usage.count === 4, `${errs.BUSY.json.usage.count},${errs.NOTPIC.json.usage.count}`);
+  ok('refusals cost nothing; an answer that may have been billed stays counted', errs.BUSY.json.usage.count === 3 && errs.NOTPIC.json.usage.count === 6, `${errs.BUSY.json.usage.count},${errs.NOTPIC.json.usage.count}`);
   const slow = await raw('POST', {}, req({ prompt: 'SLOW' }));
-  ok('a request that takes too long is given up, and counted', slow.status === 504 && slow.json.code === 'timeout' && slow.json.usage.count === 5);
-  ok('the key and the text are not in the server log or the usage file', !log.includes(KEY) && !log.includes('SLOW') && !fs.readFileSync(usageFile, 'utf8').match(/AQ\.|SLOW|wave/));
+  ok('a request that takes too long is given up, and counted', slow.status === 504 && slow.json.code === 'timeout' && slow.json.usage.count === 7);
+  ok('the key and the text are not in the server log or the usage file', !log.includes(KEY) && !log.includes(OKEY) && !log.includes('SLOW') && !fs.readFileSync(usageFile, 'utf8').match(/AQ\.|SLOW|wave/));
 
   /* ---------- the page ---------- */
   browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -173,13 +198,27 @@ try {
   for (let i = 0; i < 40 && !file; i++) { file = fs.readdirSync(tmp).find((f) => f === 'ai-004.png'); await sleep(150); }
   ok('下載 PNG saves a real PNG', !!file && PNG.sync.read(fs.readFileSync(path.join(tmp, file))).width > 0);
 
+  // The other company, from the same page.
+  await page.select('#ai-model', 'gpt-image-2.6-flare');
+  await subject('gpt mountain');
+  ok('agreeing to Google does not agree to OpenAI', !(await canGo()) && (await page.$eval('.ai-consent', (e) => e.innerText)).includes('OpenAI'));
+  ok('no cutting is announced where none happens', !(await page.$eval('.ai-form', (e) => e.innerText)).includes('Google 沒有 2:1'));
+  await tick(0);
+  await page.click('.ai-go button');
+  await version(5);
+  const five = await info();
+  ok('the OpenAI picture arrives as a version of its own, uncut at 2:1', asked.at(-1).url === '/v1/images/generations' && five.w === 384 && five.h === 192 && five.text.includes('GPT Image'), `${five.w}x${five.h}`);
+  await page.screenshot({ path: 'shots/ai-openai.png' });
+  await page.click('.ai-history [aria-label="刪除第 5 版"]');
+  await version(4);
+
   await page.reload({ waitUntil: 'networkidle0' });
   await page.waitForSelector('.ai-info');
   ok('the history is there after a reload', (await page.$$('.ai-history li')).length === 4 && (await info()).no === 4);
   await page.click('.ai-history [aria-label="刪除第 4 版"]');
   await version(3);
   ok('a version can be removed; the others stay', (await page.$$('.ai-history li')).length === 3);
-  const stored = await page.evaluate((k) => JSON.stringify({ ...localStorage }).includes(k) || document.documentElement.outerHTML.includes(k), KEY);
+  const stored = await page.evaluate((ks) => ks.some((k) => JSON.stringify({ ...localStorage }).includes(k) || document.documentElement.outerHTML.includes(k)), [KEY, OKEY]);
   ok('the key is nowhere in the page or localStorage', !stored);
   await page.screenshot({ path: 'shots/ai-history.png' });
   await page.setViewport({ width: 390, height: 844 });
@@ -209,11 +248,11 @@ try {
 
   /* ---------- limits, and no key ---------- */
   await stop(server);
-  server = await start({ P3D_AI_DAILY_USD: '0.4' });
+  server = await start({ P3D_AI_DAILY_USD: (JSON.parse(fs.readFileSync(usageFile, 'utf8')).usd + 0.05).toFixed(4) });
   const over = [];
   for (let i = 0; i < 3; i++) over.push(await raw('POST', {}, req()));
   const spent = (await raw('GET')).json.usage;
-  ok('the day\'s cap holds across a restart', over.map((r) => r.status).join() === '200,429,429' && over.at(-1).text.includes('費用上限') && spent.usd <= 0.4, `${spent.count} / ${spent.usd.toFixed(3)}`);
+  ok('the day\'s cap holds across a restart', over.map((r) => r.status).join() === '200,429,429' && over.at(-1).text.includes('費用上限') && spent.usd <= spent.limitUsd, `${spent.count} / ${spent.usd.toFixed(3)}`);
   await stop(server);
   fs.writeFileSync(usageFile, '{broken');
   server = await start({ P3D_AI_PER_MINUTE: '2' });

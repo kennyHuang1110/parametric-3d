@@ -32,11 +32,11 @@ export const PROMPTS: PromptTemplate[] = [
 export const promptOf = (id: string) => PROMPTS.find((p) => p.id === id) ?? PROMPTS[0];
 
 /** The text that is sent. With a reference picture the subject says what to change in it. */
-export function buildPrompt(o: { template: string; subject: string; ratio: RatioId; edit: boolean }): string {
+export function buildPrompt(o: { template: string; subject: string; ratio: RatioId; edit: boolean; cropped: boolean }): string {
   const subject = o.subject.trim().replace(/\s+/g, ' ');
   if (!subject) return '';
   const t = promptOf(o.template);
-  // Google has no 2:1 or 1:2: the picture is cut down afterwards, so what matters must stay clear of the cut edges.
-  const room = o.ratio === '2:1' ? '重要內容不要貼近上下邊緣。' : o.ratio === '1:2' ? '重要內容不要貼近左右邊緣。' : '';
+  // A picture that is cut down afterwards must keep what matters clear of the cut edges.
+  const room = !o.cropped ? '' : o.ratio === '2:1' ? '重要內容不要貼近上下邊緣。' : o.ratio === '1:2' ? '重要內容不要貼近左右邊緣。' : '';
   return o.edit ? `修改附上的圖片：${subject}。其他部分保持原樣。成品要求：${t.style}。${room}` : `生成一張圖片：${subject}。要求：${t.style}。${room}`;
 }

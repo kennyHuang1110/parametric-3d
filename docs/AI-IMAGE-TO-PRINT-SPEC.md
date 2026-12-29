@@ -258,7 +258,7 @@ Phase 1 尚未涵蓋、留給後續階段的：Filament Painting 與透光模擬
 - 只接受同源請求、JSON 內容，而且只能從執行本工具的電腦（localhost）設定或移除；要從其他電腦設定需由伺服器擁有者設 `P3D_REMOTE_KEY_SETUP=1`。
 - 新的「AQ.」和舊的「AIza」兩種 Key 格式都接受。
 
-測試：`tests/e2e/aikey.mjs`（機器上已有 Key 時，會取代或移除 Key 的檢查自動略過）、`tests/unit/complexity.mjs` 的格式檢查。
+測試：`tests/e2e/aikey.mjs`（自己開一台伺服器、用暫存的 Key 檔，不會讀寫機器上真的 Key）、`tests/unit/complexity.mjs` 的格式檢查。
 
 ### Phase 2 AI 圖片工作室（程式完成；尚未用真實生圖驗證）
 
@@ -281,8 +281,22 @@ Phase 1 尚未涵蓋、留給後續階段的：Filament Painting 與透光模擬
 
 - 費用是照 2026-12-29 價目表的估算，不是帳單；每日上限只管這個工具送出的請求。請另外在 Google 那邊設預算。
 - localhost 檢查看的是請求的 Host 標頭，擋得住瀏覽器，擋不住同一個區域網路上刻意偽造標頭的程式。不信任的網路請用 `npx next start -H 127.0.0.1` 啟動。
+- OpenAI 預設保留 API 內容最多 30 天供濫用監控，不用於訓練（依其文件）。
 - 免費方案的內容 Google 可能用來改善產品，付費方案不會（依其價目頁）。
 
-測試：`tests/unit/ai.mjs`（18 項）、`tests/e2e/ai.mjs`（自己開一台伺服器和假的 Google，不使用真的 Key、不花錢）。
+#### 第二個供應商：OpenAI（GPT Image）
+
+| 項目 | 內容 | 位置 |
+|---|---|---|
+| 模型 | GPT Image 2.6 Flare、Sunburst，和 Gemini 模型列在同一個選單；`OPENAI_IMAGE_MODEL` 可指定別的 | `lib/ai/types.ts` |
+| 呼叫 | Images API：純文字走 `generations`，附圖走 `edits`（`store: false`）；品質固定 medium，約一百萬像素 | `lib/server/openai.ts` |
+| 比例 | 直接指定像素尺寸，2:1 和 1:2 不需要裁切 | `lib/ai/types.ts` |
+| Key | 兩家各自一欄、各自可移除，存在同一個 `.env.ai.local`；貼錯欄位會擋下，Key 只會送到自己那一家 | `lib/server/ai-key.ts` |
+| 同意 | 兩家分開勾選；伺服器會核對同意的對象就是所選模型的公司 | `lib/ai/types.ts` |
+| 費用 | 兩家合計一個每日上限；OpenAI 的圖片完成後，照回應裡的 token 數改記實際費用 | `lib/server/ai-usage.ts` |
+
+已對真實 API 確認的只有「Key 不正確」的錯誤格式。成功生圖、安全篩選、額度不足、組織驗證的處理依官方文件和推測實作，要有付費的 OpenAI Key 才能驗證。
+
+測試：`tests/unit/ai.mjs`（20 項）、`tests/e2e/ai.mjs`（自己開一台伺服器和假的 Google、OpenAI，不使用真的 Key、不花錢）。
 
 第 7 節驗收標準中已可勾選的：本機圖片轉浮雕、相同輸入相同幾何、雙／三／四色單向分層、雙色一次換色、首層與層高不同時的層號、封閉實體與成型範圍與支撐檢查、舊設定可載入、既有回歸測試。Bambu Studio 實際開檔切片與 A2L 實印三種作品尚未做，需要人工驗證。
